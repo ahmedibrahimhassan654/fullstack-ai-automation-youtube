@@ -75,6 +75,13 @@ const escapeXml = (text) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
 
+// Keep Latin technical terms clearly separated from non-Latin scripts so TTS
+// can pronounce them as English terms in any target-language dub.
+const normalizeLatinSpacing = (text) =>
+  String(text || "")
+    .replace(/([\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Thai}\p{Script=Hebrew}])([A-Za-z0-9])/gu, "$1 $2")
+    .replace(/([A-Za-z0-9])([\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Thai}\p{Script=Hebrew}])/gu, "$1 $2");
+
 // Pronunciation hints for TTS (spoken text). Display/subtitle text should remain unchanged.
 const PRONUNCIATION_SUBS = [
   { pattern: /\bOpenVPN\b/g, alias: "Open V P N" },
@@ -645,7 +652,7 @@ const synthesizeWithGoogleCloud = async (text, voiceName, options = {}) => {
     err.statusCode = 500;
     throw err;
   }
-  const clean = stripMarkdown(text);
+  const clean = normalizeLatinSpacing(stripMarkdown(text));
   if (!clean.trim()) throw new Error("No speech could be generated");
   const name = String(voiceName || env.googleTtsVoice || "").trim();
   if (!name)
@@ -1103,7 +1110,7 @@ export const synthesizeSpeech = async (text, voice, options = {}) => {
   if (!forceEdge && elevenLabsVoiceId && env.elevenLabsApiKey) {
     try {
       return await synthesizeWithElevenLabs(
-        applyPronunciationSubsToPlain(text),
+        applyPronunciationSubsToPlain(normalizeLatinSpacing(stripMarkdown(text))),
         elevenLabsVoiceId,
         options,
       );
@@ -1146,7 +1153,7 @@ export const synthesizeSpeech = async (text, voice, options = {}) => {
 
   const rate = options.rate || "-3%";
   const report = options.onProgress;
-  const clean = stripMarkdown(text);
+  const clean = normalizeLatinSpacing(stripMarkdown(text));
   const spokenClean = applyPronunciationSubsToPlain(clean);
   const chunks = splitIntoSpeechChunks(spokenClean, 260).filter(Boolean);
 

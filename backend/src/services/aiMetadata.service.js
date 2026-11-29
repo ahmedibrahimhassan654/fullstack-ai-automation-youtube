@@ -8,16 +8,16 @@ const EGYPTIAN_ARABIC_RULES = `You are an expert AI Audio Translation & Transcri
 
 const stripMarkdown = (text) =>
   String(text || '')
-    .replace(/```[\\s\\S]*?```/g, '')
+    .replace(/```[\s\S]*?```/g, '')
     .replace(/`([^`]*)`/g, '$1')
-    .replace(/\\*\\*(.*?)\\*\\*/g, '$1')
-    .replace(/\\*(.*?)\\*/g, '$1')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
     .replace(/__(.*?)__/g, '$1')
     .replace(/_(.*?)_/g, '$1')
-    .replace(/^#{1,6}\\s*/gm, '')
-    .replace(/^\\s*[-*+]\\s+/gm, '')
-    .replace(/\\n{3,}/g, '\\n\\n')
-    .replace(/[ \\t]{2,}/g, ' ')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
     .trim();
 
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -858,16 +858,13 @@ const buildTranslationMessages = ({ batch, targetLanguage, highQuality, context 
  * fallback is what made the dub speak English with an Arabic voice.
  */
 /**
- * Rewrites the translated sentences that contain technical names or numbers
- * into the form that is spoken aloud.
+ * Rewrites translated sentences for spoken dubbing clarity.
  *
- * The subtitles keep "Kali Linux" and "ISO" in Latin script so the reader can
- * recognise them, but the narration reads "كالي لينكس" and "إيزو" with the
- * same Arabic voice. Switching to an English voice for those words interrupts
- * the lesson, so they are transliterated instead.
- *
- * Only the sentences that actually contain a technical name or a number are
- * sent, which keeps this pass far cheaper than translating everything twice.
+ * Technical names, tool names, commands, paths, acronyms and code identifiers
+ * are kept in clear English/Latin script (e.g. OpenVPN, Kali Linux, sudo, UDP)
+ * so TTS can pronounce them clearly in the target-language dub. Subtitles also
+ * keep these terms readable. Only segments that contain technical names/numbers
+ * are sent, keeping this pass cheap.
  */
 const generateSpokenVersions = async ({ segments, targetLanguage, strict = false }) => {
   const input = (segments || [])
@@ -878,15 +875,16 @@ const generateSpokenVersions = async ({ segments, targetLanguage, strict = false
       start: Number(segment?.start) || 0,
       end: Number(segment?.end) || 0,
       text: String(segment?.text || '').trim(),
+      sourceText: String(segment?.sourceText || segment?.original || '').trim(),
     }))
     .filter((segment) => segment.text);
 
   const spoken = new Map();
   if (input.length === 0) return spoken;
 
-  // The way a technical name is written for speech depends on the script of
-  // the target language: an Arabic dub says "كالي لينكس", a Spanish dub keeps
-  // "Kali Linux" because that is how it is pronounced there.
+  // Technical terms are kept in English/Latin script for all target languages
+  // so TTS can pronounce them clearly. Number rendering still depends on the
+  // target script for natural speech.
   const target = languageBase(targetLanguage);
   const usesLatinScript = !TARGET_SCRIPT_PATTERNS[target];
 
@@ -934,10 +932,10 @@ const generateSpokenVersions = async ({ segments, targetLanguage, strict = false
       ') when helpful for pronunciation, without changing its value. ';
 
   const termRule =
-    'Keep every technical name, product name, tool name, command, file/path, acronym and code identifier EXACTLY as written in English/Latin script (for example OpenVPN, sudo, UDP, Kali Linux, apt, /etc/hosts). ' +
+    'Keep every technical name, product name, tool name, command, file/path, acronym and code identifier EXACTLY as written in English/Latin script (for example OpenVPN, sudo, UDP, Kali Linux, apt, /etc/hosts, WhatWeb, ifconfig, netmask). ' +
     'Do not transliterate these terms into ' +
     languageName +
-    ' script and do not replace them with paraphrases; keep them in the sentence so the TTS voice can pronounce them in English clearly. ';
+    ' script and do not replace them with paraphrases. Keep them as separate clear tokens with spaces around them so the TTS voice can pronounce them clearly in English. Use the original English source as the authority for the exact term spelling. ';
 
   const system =
     'You prepare ' +
@@ -967,8 +965,8 @@ const generateSpokenVersions = async ({ segments, targetLanguage, strict = false
           {
             role: 'user',
             content:
-              `Target language: ${targetLanguage}\n\nSentences:\n` +
-              JSON.stringify(batch.map((s) => ({ start: s.start, end: s.end, text: s.text }))),
+              `Target language: ${targetLanguage}\n\nSentences (use "source" as reference for exact technical terms/names):\n` +
+              JSON.stringify(batch.map((s) => ({ start: s.start, end: s.end, text: s.text, source: s.sourceText || undefined }))),
           },
         ],
         {
@@ -1028,7 +1026,7 @@ const refineSpokenForVoice = async ({ segments, targetLanguage }) => {
     `Given each sentence and its original meaning, rewrite it as ONE clear, natural spoken sentence for TTS in ${languageName} ` +
     `so pronunciation, meaning, and flow are easy to understand. Keep the meaning faithful to the original. ` +
     `Use correct grammar and natural phrasing; keep correct gender, number and pronoun agreement; for Arabic add/keep full tashkeel where helpful for pronunciation. ` +
-    `Keep every technical name, tool, command, path, acronym and code identifier in clear English/Latin script exactly as written (e.g. OpenVPN, sudo, UDP, Kali Linux): do not transliterate them into ${languageName} script and do not paraphrase them. ` +
+    `Keep every technical name, tool, command, path, acronym and code identifier in clear English/Latin script exactly as written (e.g. OpenVPN, sudo, UDP, Kali Linux, WhatWeb, ifconfig): do not transliterate them into ${languageName} script and do not paraphrase them. Surround them with spaces so the TTS voice pronounces them clearly in English. ` +
     `Return ONLY valid JSON: {"segments":["spoken sentence 1", ...]} in the same order and same count (${input.length}).`;
 
   const batches = chunkArray(input, 10);
@@ -1610,7 +1608,10 @@ export const translateTranscriptSegments = async ({
 
     if (needsSpoken.length > 0) {
       const spoken = await generateSpokenVersions({
-        segments: needsSpoken,
+        segments: needsSpoken.map((s) => ({
+          ...s,
+          sourceText: source[s.index]?.text || '',
+        })),
         targetLanguage,
       });
       needsSpoken.forEach((segment) => {
@@ -2017,11 +2018,14 @@ export const generateYouTubeSeoPackage = async ({
     '- الفيديو الأصلي ثابت ومدبلج كما هو؛ لا تفترض مقدمة إضافية أو تعديل مونتاجي.',
     '- أخرج JSON فقط بدون أي نص خارج كائن JSON.',
     '- snippet.title: بحد أقصى 100 حرف (يفضل 55-65)، يركز على الأداة والمهمة العملية دون أرقام دروس جامدة في البداية.',
-    '- snippet.description: بحد أقصى 5000 حرف، يبدأ بسطرين جذابين غنيين بالكلمات المفتاحية، ثم شرح مختصر، ثم الفصول الزمنية (00:00)، ثم دعوة للاشتراك ومتابعة قائمة التشغيل. استخدم \\n للأسطر الجديدة.',
+    '- snippet.description: بحد أقصى 5000 حرف، يبدأ بسطرين جذابين غنيين بالكلمات المفتاحية، ثم شرح مختصر، ثم الفصول الزمنية (Timestamps) التي تبدأ بـ 00:00، ثم دعوة للاشتراك ومتابعة قائمة التشغيل. استخدم \\n للأسطر الجديدة.',
     '- snippet.tags: 12-15 عنصرًا، إجمالي الأحرف أقل من 500، تجمع بين المصطلحات العربية والإنجليزية التقنية.',
     '- snippet.categoryId: "27" أو "28".',
     '- snippet.defaultLanguage و snippet.defaultAudioLanguage: "ar".',
-    '- اكتب أسماء الأدوات والبروتوكولات والأنظمة بالإنجليزية بدقة كما يبحث عنها المستخدم العربي (مثل Kali Linux, OpenVPN, Tor Browser, Aircrack-ng, VirtualBox, WPA2/WPA3, Nmap, WhatWeb).',
+    '- اكتب أسماء الأدوات والبروتوكولات والأنظمة بالإنجليزية بدقة كما يبحث عنها المستخدم العربي (مثل Kali Linux, OpenVPN, Tor Browser, Aircrack-ng, VirtualBox, WPA2/WPA3, Nmap, WhatWeb). لا تغيّر تهجئة أسماء الأدوات/الدورات/الروابط النصية الموجودة في المدخلات.',
+    '- thumbnail_generation.arabic_overlay_text: عربي قصير جدًا من 2 إلى 4 كلمات كحد أقصى.',
+    '- ab_test_titles.series_balanced: اربط الدرس بالسلسلة دون رقم جامد في البداية.',
+    '- playlist_and_retention.suggested_next_video_topic: استخدم عنوان/موضوع الدرس التالي من المدخلات كما هو إن وُجد، بدون تحريف.',
     '- إذا لم تتوفر توقيتات دقيقة، أنشئ فصولًا زمنية تقديرية منطقية تبدأ بـ 00:00 بناءً على تسلسل الشرح، ولا تخترع تفاصيل غير موجودة.',
     'أعد JSON بنفس المخطط والمفاتيح التالية بالضبط:',
     '{"youtube_video_resource":{"snippet":{"title":"","description":"","tags":[],"categoryId":"27","defaultLanguage":"ar","defaultAudioLanguage":"ar"}},"ab_test_titles":{"search_focused":"","problem_solving":"","series_balanced":""},"thumbnail_generation":{"arabic_overlay_text":"","visual_elements":[],"color_mood":""},"playlist_and_retention":{"recommended_playlist_title":"","suggested_next_video_topic":""},"pinned_comment":{"text":""}}',
@@ -2052,22 +2056,43 @@ export const generateYouTubeSeoPackage = async ({
   const pr = parsed?.playlist_and_retention || {};
   const pinned = parsed?.pinned_comment || {};
 
-  const tags = Array.isArray(snippet.tags)
-    ? snippet.tags.map((v) => stripMarkdown(String(v || '')).trim()).filter(Boolean).slice(0, 15)
-    : source.tags.slice(0, 15);
-  const totalTagChars = tags.join(',').length;
-  const safeTags = totalTagChars <= 500 ? tags : tags.slice(0, 12);
+  const normalizeTags = (arr) => {
+    let out = Array.isArray(arr)
+      ? arr.map((v) => stripMarkdown(String(v || '')).trim()).filter(Boolean).slice(0, 15)
+      : [];
+    while (out.length > 12 && out.join(',').length > 500) out.pop();
+    if (out.join(',').length > 500) out = out.slice(0, 12);
+    return out;
+  };
+  const tags = normalizeTags(snippet.tags?.length ? snippet.tags : source.tags);
 
   const title = stripMarkdown(String(snippet.title || '')).trim().slice(0, 100) || source.titles[0] || source.videoTitle || '';
-  const description = String(snippet.description || '').replace(/\r\n/g, '\n').trim().slice(0, 5000);
+  let description = String(snippet.description || '').replace(/\r\n/g, '\n').trim().slice(0, 5000);
+  if (description && !/\b00:00\b/.test(description)) {
+    const fallbackTs = (Array.isArray(meta?.chapters) ? meta.chapters : [])
+      .filter((c) => c?.title)
+      .map((c) => `${String(c?.time || '00:00').trim()} ${String(c.title).trim()}`)
+      .join('\n');
+    if (fallbackTs) description = `${description}\n\n00:00 ${fallbackTs.replace(/^00:00\s+/, '')}`.slice(0, 5000);
+  }
   const categoryId = ['27', '28'].includes(String(snippet.categoryId || '')) ? String(snippet.categoryId) : '27';
 
+  const overlayRaw = stripMarkdown(String(thumb.arabic_overlay_text || '')).trim();
+  const overlayWords = overlayRaw.split(/\s+/).filter(Boolean);
+  const arabic_overlay_text = overlayWords.slice(0, 4).join(' ');
+
+  let seriesBalanced = stripMarkdown(String(ab.series_balanced || '')).trim();
+  seriesBalanced = seriesBalanced.replace(/^\s*(?:الدرس\s*)?\d+\s*[.:\-–—)]\s*/u, '').trim() || seriesBalanced;
+
+  const suggestedNext = source.nextLessonTopic
+    ? source.nextLessonTopic
+    : stripMarkdown(String(pr.suggested_next_video_topic || '')).trim();
   return {
     youtube_video_resource: {
       snippet: {
         title,
         description,
-        tags: safeTags,
+        tags,
         categoryId,
         defaultLanguage: 'ar',
         defaultAudioLanguage: 'ar',
@@ -2076,18 +2101,18 @@ export const generateYouTubeSeoPackage = async ({
     ab_test_titles: {
       search_focused: stripMarkdown(String(ab.search_focused || '')).trim(),
       problem_solving: stripMarkdown(String(ab.problem_solving || '')).trim(),
-      series_balanced: stripMarkdown(String(ab.series_balanced || '')).trim(),
+      series_balanced: seriesBalanced,
     },
     thumbnail_generation: {
-      arabic_overlay_text: stripMarkdown(String(thumb.arabic_overlay_text || '')).trim(),
+      arabic_overlay_text,
       visual_elements: Array.isArray(thumb.visual_elements)
         ? thumb.visual_elements.map((v) => stripMarkdown(String(v || '')).trim()).filter(Boolean).slice(0, 6)
         : [],
       color_mood: stripMarkdown(String(thumb.color_mood || '')).trim(),
     },
     playlist_and_retention: {
-      recommended_playlist_title: stripMarkdown(String(pr.recommended_playlist_title || source.playlistTitle || source.courseTitle || '')).trim(),
-      suggested_next_video_topic: stripMarkdown(String(pr.suggested_next_video_topic || source.nextLessonTopic || '')).trim(),
+      recommended_playlist_title: stripMarkdown(String(source.playlistTitle || source.courseTitle || pr.recommended_playlist_title || '')).trim(),
+      suggested_next_video_topic: suggestedNext,
     },
     pinned_comment: {
       text: String(pinned.text || '').replace(/\r\n/g, '\n').trim(),

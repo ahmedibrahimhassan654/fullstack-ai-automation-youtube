@@ -646,6 +646,49 @@ const EXTRA_TECH_WORDS = new Set([
   "grub",
   "dpkg",
   "anonsurf",
+  "whatweb",
+  "ifconfig",
+  "ipconfig",
+  "netmask",
+  "subnet",
+  "gateway",
+  "router",
+  "tcpdump",
+  "netcat",
+  "whois",
+  "nslookup",
+  "traceroute",
+  "ping",
+  "arp",
+  "netdiscover",
+  "masscan",
+  "enum4linux",
+  "smbclient",
+  "dirb",
+  "gobuster",
+  "ffuf",
+  "nikto",
+  "burp",
+  "burpsuite",
+  "msfconsole",
+  "john",
+  "tcp",
+  "udp",
+  "http",
+  "https",
+  "ftp",
+  "dns",
+  "dhcp",
+  "ip",
+  "mac",
+  "lan",
+  "wan",
+  "localhost",
+  "ethernet",
+  "wifi",
+  "proxychains",
+  "openvpn",
+  "vpnbook",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -1068,12 +1111,15 @@ const isGenericTechnicalToken = (token) => {
   const value = String(token || "");
   if (value.length < 2) return false;
   if (/^\d+$/.test(value)) return false;
-  if (EXTRA_TECH_WORDS.has(value.toLowerCase())) return true;
+  const lower = value.toLowerCase();
+  if (EXTRA_TECH_WORDS.has(lower)) return true;
   if (/^[A-Z0-9]{2,}$/.test(value)) return true;
   if (/\d/.test(value) && /[A-Za-z]/.test(value)) return true;
   if (/[A-Za-z]\.[A-Za-z]/.test(value)) return true;
   if (/[+#]/.test(value)) return true;
   if (/[a-z][A-Z]/.test(value)) return true;
+  // Hyphenated/underscored/slashed technical tokens (e.g. log-verbose, --no-errors parsed as no-errors, /etc/hosts).
+  if (/[-_/]/.test(value) && /[A-Za-z]/.test(value) && value.length >= 3) return true;
   return false;
 };
 
@@ -1298,7 +1344,11 @@ const repairSpokenWithTerms = (spoken, terms, targetLanguage) => {
   const latinTarget = usesLatinScript(targetLanguage);
 
   for (const term of sortByLength(terms)) {
-    const spokenForm = getSpokenForm(term, targetLanguage);
+    // For clear TTS pronunciation, keep technical terms in their canonical
+    // English/Latin form in spoken text for all target languages. Google TTS
+    // SSML <lang xml:lang="en-US"> and other voices pronounce these more clearly
+    // than Arabic transliterations. Subtitles/display text is handled separately.
+    const spokenForm = term.canonical;
     if (!spokenForm) continue;
 
     if (latinTarget) {
