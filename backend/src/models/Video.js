@@ -99,8 +99,8 @@ const dubSchema = new mongoose.Schema(
 const lessonVideoSchema = new mongoose.Schema(
   {
     language: { type: String, required: true },
-    // 'lesson' = AI study-journey render, 'dub' = original footage + translated voice
-    source: { type: String, enum: ['lesson', 'dub'], default: 'lesson' },
+    // 'lesson' = AI study-journey render, 'dub' = original footage + translated voice, 'pipeline' = full educational montage pipeline
+    source: { type: String, enum: ['lesson', 'dub', 'pipeline'], default: 'lesson' },
     url: { type: String, required: true },
     storagePath: { type: String, default: null },
     storageProvider: { type: String, enum: ['cloudinary', 'local'], default: 'cloudinary' },

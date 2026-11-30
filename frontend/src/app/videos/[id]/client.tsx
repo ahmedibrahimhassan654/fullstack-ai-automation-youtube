@@ -284,6 +284,7 @@ export default function VideoDetailClient({
   // its own language / voice selection state.
   const [lessonLanguage, setLessonLanguage] = useState("");
   const [generatingLesson, setGeneratingLesson] = useState(false);
+  const [generatingPipeline, setGeneratingPipeline] = useState(false);
   const [lessonEdgeVoice, setLessonEdgeVoice] = useState("");
   const [lessonVoiceId, setLessonVoiceId] = useState("");
   const [elevenVoices, setElevenVoices] = useState<
@@ -1744,6 +1745,48 @@ export default function VideoDetailClient({
                       })}
                     </div>
                   ) : null}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>Full Educational Video Pipeline (Montage)</CardTitle>
+                  <CardDescription>
+                    يولّد فيديو تعليمي كامل من الفيديو الأصلي: خطة مشاهد (hook/شرح/نقاط/خاتمة) + تعليق صوتي + تجميع لقطات من الفيديو الأصلي أو شرائح توضيحية + ترجمة/حرق subtitles + مونتاج نهائي داخل التطبيق.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    الأدوات الجديدة الاختيارية لتحسين الجودة: <span className="font-medium">Google Veo 3.1</span> لتوليد لقطات AI (يحتاج Gemini/Vertex API + billing)، واختياريًا Remotion لمونتاج برمجي متقدم. النسخة الحالية تعمل بـ DeepSeek + TTS الحالي + FFmpeg وتستخدم لقطات من الفيديو الأصلي/شرائح.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      onClick={async () => {
+                        if (!video) return;
+                        setGeneratingPipeline(true);
+                        const res = await api.post<{ video: VideoDetail }>(`/api/videos/${video._id}/educational-pipeline`, {
+                          language: lessonLanguage,
+                          voice: lessonEdgeVoice || undefined,
+                        });
+                        if (res.success) {
+                          toast.success(res.message || "Educational pipeline started.");
+                          if (res.data?.video) setVideo(res.data.video);
+                        } else {
+                          toast.error(res.message || "Failed to start educational pipeline.");
+                        }
+                        setGeneratingPipeline(false);
+                      }}
+                      disabled={generatingPipeline || video?.lessonGeneration?.status === "processing"}
+                    >
+                      {generatingPipeline ? (<><Loader2 className="mr-2 h-4 w-4 animate-spin" />Starting…</>) : "Generate Full Educational Video"}
+                    </Button>
+                    {video?.lessonGeneration?.status === "processing" && (
+                      <span className="text-sm text-muted-foreground">Progress: {video.lessonGeneration.progress ?? 0}%</span>
+                    )}
+                  </div>
+                  {video?.lessonVideos?.some((lv: any) => lv.source === "pipeline") && (
+                    <p className="text-xs text-muted-foreground">تم إنشاء فيديو Pipeline. ستجده في قائمة lesson videos أسفل (source: pipeline) أو في بيانات الفيديو.</p>
+                  )}
                 </CardContent>
               </Card>
 

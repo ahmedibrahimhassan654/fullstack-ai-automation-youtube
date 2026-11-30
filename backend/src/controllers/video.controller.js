@@ -36,6 +36,7 @@ import { generateDubbedVideo } from "../services/dubbing.service.js";
 import { EDGE_VOICE_OPTIONS, VOICES, synthesizeSpeech } from "../services/tts.service.js";
 import { parseSubtitle } from "../services/subtitle.service.js";
 import { generateLessonVideo } from "../services/lessonVideo.service.js";
+import { generateEducationalPipelineVideo } from "../services/educationalPipeline.service.js";
 import { ElevenLabsClient } from "elevenlabs";
 import {
   getValidYouTubeAccessToken,
@@ -1270,6 +1271,74 @@ export const generateLesson = asyncHandler(async (req, res) => {
     message: `Lesson video generation started for ${language}`,
     data: { video: await Video.findById(video._id).lean() },
   });
+});
+
+export const runEducationalPipeline = async (videoId, language, voice = null) => {
+  const video = await Video.findById(videoId);
+  if (!video) return;
+  try {
+    video.lessonGeneration = {
+      language, status: "processing", progress: 8, error: null,
+      startedAt: video.lessonGeneration?.startedAt || new Date(), completedAt: null,
+    };
+    await video.save();
+    emitVideoProgress(video);
+
+    const updateProgress = async (progress) => {
+      try {
+        const fresh = await Video.findById(videoId);
+        if (fresh) {
+          fresh.lessonGeneration = { ...(fresh.lessonGeneration?.toObject?.() || fresh.lessonGeneration || {}), progress };
+          await fresh.save();
+          emitVideoProgress(fresh);
+        }
+      } catch {}
+    };
+
+    const result = await generateEducationalPipelineVideo({ video, language, voice, onProgress: updateProgress });
+
+    const freshDone = await Video.findById(videoId);
+    if (!freshDone) return;
+    freshDone.lessonGeneration = {
+      language, status: "completed", progress: 100, error: null,
+      startedAt: freshDone.lessonGeneration?.startedAt || new Date(), completedAt: new Date(),
+    };
+    const others = (freshDone.lessonVideos || []).filter((item) => !(item.language === language && (item.source || "lesson") === "pipeline"));
+    freshDone.lessonVideos = [...others, { ...result, source: "pipeline" }];
+    await freshDone.save();
+    emitVideoProgress(freshDone);
+  } catch (error) {
+    console.error("[educationalPipeline] error:", error);
+    try {
+      const fresh = await Video.findById(videoId);
+      if (fresh) {
+        fresh.lessonGeneration = {
+          ...(fresh.lessonGeneration?.toObject?.() || fresh.lessonGeneration || {}),
+          status: "failed", error: error?.message || "Educational pipeline failed", completedAt: new Date(),
+        };
+        await fresh.save();
+        emitVideoProgress(fresh);
+      }
+    } catch {}
+  }
+};
+
+export const generateEducationalPipeline = asyncHandler(async (req, res) => {
+  const video = await Video.findById(req.params.id);
+  if (!video) { const err = new Error("Video not found"); err.statusCode = 404; throw err; }
+  if (video.user.toString() !== req.user._id.toString() && req.user.role !== "admin") {
+    const err = new Error("Not authorized"); err.statusCode = 403; throw err;
+  }
+  const language = String(req.body?.language || video.targetLanguages?.[0] || video.transcriptLanguage || "ar").trim();
+  const voice = String(req.body?.voice || req.body?.edgeVoice || "").trim() || null;
+  if (!(video.aiMetadata?.summary || video.transcript)) {
+    const err = new Error("Process the video first to generate AI metadata/transcript"); err.statusCode = 400; throw err;
+  }
+  video.lessonGeneration = { language, status: "processing", progress: 5, error: null, startedAt: new Date(), completedAt: null };
+  await video.save();
+  emitVideoProgress(video);
+  runEducationalPipeline(video._id, language, voice).catch((err) => console.error("[educationalPipeline] bg error:", err));
+  res.status(202).json({ success: true, message: `Educational pipeline started for ${language}`, data: { video: await Video.findById(video._id).lean() } });
 });
 
 export const streamVideoEvents = async (req, res) => {

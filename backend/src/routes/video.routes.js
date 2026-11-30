@@ -42,6 +42,7 @@ router.post('/:id/cancel', video.cancelProcessing);
 router.post('/:id/ask', video.answerVideoQuestion);
 router.post('/:id/lesson', video.generateLesson);
 router.post('/:id/lesson/cancel', video.cancelLessonGeneration);
+router.post('/:id/educational-pipeline', video.generateEducationalPipeline);
 router.post('/:id/lessons/:language/publish', video.publishLessonVideo);
 router.post('/:id/dub', video.dubVideo);
 router.post('/:id/dub/cancel', video.cancelDubbing);

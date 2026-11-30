@@ -782,7 +782,7 @@ const toPair = (segment) => ({
   text: String(segment?.text || '').trim(),
 });
 
-const callQualityChat = async (messages, extra = {}) => {
+export const callQualityChat = async (messages, extra = {}) => {
   const provider = extra?.provider || resolveProvider();
   // The bulk translation runs on the fast model: it is far cheaper per batch,
   // which keeps the whole transcript inside the rate limit budget.
