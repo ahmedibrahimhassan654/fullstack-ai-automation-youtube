@@ -288,7 +288,15 @@ const GLOSSARY = [
     canonical: "root user",
     aliases: ["root user", "root-user"],
     spoken: { ar: "root user" },
-    arabicAliases: ["المستخدم الجذر", "المستخدم الجذري", "مستخدم جذري", "مستخدم الجذر", "حساب الجذر", "حساب الروت", "مستخدم الروت"],
+    arabicAliases: [
+      "المستخدم الجذر",
+      "المستخدم الجذري",
+      "مستخدم جذري",
+      "مستخدم الجذر",
+      "حساب الجذر",
+      "حساب الروت",
+      "مستخدم الروت",
+    ],
   },
   {
     canonical: "root",
@@ -366,7 +374,12 @@ const GLOSSARY = [
     canonical: "ProxyChains",
     aliases: ["proxychains", "proxy chains", "proxychain", "proxy chain"],
     spoken: { ar: "ProxyChains" },
-    arabicAliases: ["بروكسي تشينز", "بروكسي تشين", "سلاسل البروكسي", "سلسلة البروكسي"],
+    arabicAliases: [
+      "بروكسي تشينز",
+      "بروكسي تشين",
+      "سلاسل البروكسي",
+      "سلسلة البروكسي",
+    ],
   },
   {
     canonical: "proxy",
@@ -578,6 +591,69 @@ const GLOSSARY = [
     spoken: { ar: "إِيكْس إِي" },
     arabicAliases: [],
   },
+  {
+    canonical: "Firewall",
+    aliases: ["firewall", "firewalls", "fire wall"],
+    spoken: { ar: "Firewall" },
+    arabicAliases: [
+      "جدار ناري",
+      "الجدار الناري",
+      "جدران نارية",
+      "الجدران النارية",
+      "فايروول",
+      "فاير وول",
+    ],
+  },
+  {
+    canonical: "Port",
+    aliases: ["port", "ports"],
+    spoken: { ar: "Port" },
+    arabicAliases: [
+      "منفذ",
+      "المنفذ",
+      "منافذ",
+      "المنافذ",
+      "بورت",
+      "البورت",
+      "بوروت",
+    ],
+  },
+  {
+    canonical: "Protocol",
+    aliases: ["protocol", "protocols"],
+    spoken: { ar: "Protocol" },
+    arabicAliases: ["بروتوكول", "البروتوكول", "بروتوكولات", "البروتوكولات"],
+  },
+  {
+    canonical: "Packet",
+    aliases: ["packet", "packets"],
+    spoken: { ar: "Packet" },
+    arabicAliases: ["حزمة", "الحزمة", "حزم", "الحزم", "باكيت"],
+  },
+  {
+    canonical: "Server",
+    aliases: ["server", "servers"],
+    spoken: { ar: "Server" },
+    arabicAliases: ["خادم", "الخادم", "خوادم", "الخوادم", "سيرفر", "السيرفر"],
+  },
+  {
+    canonical: "Client",
+    aliases: ["client", "clients"],
+    spoken: { ar: "Client" },
+    arabicAliases: ["عميل", "العميل", "عملاء", "العملاء", "كلاينت"],
+  },
+  {
+    canonical: "Switch",
+    aliases: ["switch", "switches"],
+    spoken: { ar: "Switch" },
+    arabicAliases: ["سويتش", "السويتش", "مبدل", "المبدل"],
+  },
+  {
+    canonical: "Router",
+    aliases: ["router", "routers"],
+    spoken: { ar: "Router" },
+    arabicAliases: ["راوتر", "الراوتر", "موجه", "الموجه", "راوترات"],
+  },
 ];
 
 // Latin words that are technical even when they are not written in an
@@ -646,6 +722,14 @@ const EXTRA_TECH_WORDS = new Set([
   "grub",
   "dpkg",
   "anonsurf",
+  "firewall",
+  "port",
+  "protocol",
+  "packet",
+  "server",
+  "client",
+  "switch",
+  "router",
   "whatweb",
   "ifconfig",
   "ipconfig",
@@ -1119,7 +1203,8 @@ const isGenericTechnicalToken = (token) => {
   if (/[+#]/.test(value)) return true;
   if (/[a-z][A-Z]/.test(value)) return true;
   // Hyphenated/underscored/slashed technical tokens (e.g. log-verbose, --no-errors parsed as no-errors, /etc/hosts).
-  if (/[-_/]/.test(value) && /[A-Za-z]/.test(value) && value.length >= 3) return true;
+  if (/[-_/]/.test(value) && /[A-Za-z]/.test(value) && value.length >= 3)
+    return true;
   return false;
 };
 
@@ -1554,8 +1639,13 @@ export const repairTechnicalTerms = ({
         // If a required term is still missing from spoken text but present in
         // display text, fall back to the display form so TTS gets the term.
         for (const term of sortByLength(terms)) {
-          if (hasCanonical(repairedText, term.canonical) && !hasCanonical(repairedSpoken, term.canonical)) {
-            repairedSpoken = `${repairedSpoken} ${term.canonical}`.replace(/\s+/g, " ").trim();
+          if (
+            hasCanonical(repairedText, term.canonical) &&
+            !hasCanonical(repairedSpoken, term.canonical)
+          ) {
+            repairedSpoken = `${repairedSpoken} ${term.canonical}`
+              .replace(/\s+/g, " ")
+              .trim();
           }
         }
 
@@ -1583,9 +1673,11 @@ export const repairTranslationSegments = ({
   return (segments || []).map((segment, index) => {
     // Mongoose subdocuments do not spread their schema fields reliably, so
     // convert to a plain object first to keep start/end/timings intact.
-    const plain = typeof segment?.toObject === 'function' ? segment.toObject() : (segment || {});
-    const sourceText =
-      plain?.sourceText || sourceSegments?.[index]?.text || "";
+    const plain =
+      typeof segment?.toObject === "function"
+        ? segment.toObject()
+        : segment || {};
+    const sourceText = plain?.sourceText || sourceSegments?.[index]?.text || "";
     const repaired = repairTechnicalTerms({
       text: plain?.text || "",
       spokenText: plain?.spokenText || "",

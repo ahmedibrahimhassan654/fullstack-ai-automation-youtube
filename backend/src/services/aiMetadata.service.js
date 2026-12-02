@@ -455,6 +455,7 @@ Analyze the transcript and return ONLY valid JSON with these fields:
 
 Strictly enforce:
 - Verify every command, configuration, version, and code concept mentioned; correct obvious transcript typos without changing technical meaning.
+- Keep technical terms, tool names, protocols, services, commands, file paths, and concepts learners must know in English written in English/Latin script even in Arabic text (e.g. Firewall, Port, Ports, DNS, IP, TCP, UDP, HTTP, HTTPS, VPN, NAT, SSH, sudo, Nmap). Do NOT translate them to local equivalents like جدار ناري/منافذ.
 - Never use placeholders or outdated syntax.
 - Include sequential chapter titles based on real transcript timestamps.
 - Descriptions should be concise, practical, and include what the viewer will do, learn, and troubleshoot.
@@ -810,7 +811,7 @@ export const callQualityChat = async (messages, extra = {}) => {
 const buildTranslationMessages = ({ batch, targetLanguage, highQuality, context = [] }) => {
   const system =
     'You are a professional subtitle translator and dubbing script translator. Translate each segment text to the requested target language. ' +
-    'IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths or code identifiers. Keep them exactly as written in clear English/Latin script (for example OpenVPN, VPNBook, UDP, IP address, YouTube, myip.com, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub) and keep them inside the translated sentence. ' +
+    'IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths, code identifiers, or any term/service/concept the viewer must know in English. Keep them exactly as written in clear English/Latin script in BOTH the written translation and the spoken meaning (for example Firewall, Port, Ports, Protocol, Packet, Server, Client, Router, Switch, DNS, IP, TCP, UDP, HTTP, HTTPS, OpenVPN, VPNBook, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub). Do NOT translate them to Arabic/local equivalents (do not write جدار ناري, منافذ, خادم, عميل etc. when the English term is the technical term). ' +
     'TECHNICAL TERMS MUST BE COPIED CHARACTER FOR CHARACTER from the source: same letters, same order, same casing, no missing or extra letter, no merged or split words. Linux commands and flags must remain correct commands (cd means change directory, ls, pwd, whoami, sudo, killall, apt, etc.). ' +
     'Remove meaningless filler words and hesitations from the translated output (for example yeah, yep, um, uh, oh, okay, good to go) unless they carry essential meaning; do not add filler words. ' +
     'GRAMMAR AND MEANING: use correct tense, mood, gender, number, person and pronoun agreement in the target language, matching the source intent and timing/context (e.g. install/instalar/instalación in the correct form). Translate process-control phrases accurately (e.g. "kill the process/terminal operation" means stop/terminate it), while keeping command names unchanged. ' +
@@ -1171,7 +1172,7 @@ const translateBatchResilient = async ({ batch, targetLanguage, highQuality, con
                 role: 'system',
                 content:
                   `Translate the user's sentence into ${targetLanguage}. Return ONLY valid JSON: {"text":"..."} . ` +
-                  'Keep technical terms, product names, commands, file paths and code identifiers in English/Latin script. ' +
+                  'Keep technical terms, product names, commands, file paths, code identifiers, and any term the viewer must know in English in English/Latin script (e.g. Firewall, Port, DNS, IP, TCP, UDP). Do not translate them to local-language equivalents. ' +
                   (target.startsWith('ar')
                     ? 'For Arabic, use clear, grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics. '
                     : '') +
@@ -1318,9 +1319,7 @@ export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => 
   for (const batch of batches) {
     let parsed = null;
     try {
-      // The evaluation is advisory (it only decides what to retry), so it runs
-      // on the fast model. Scoring with the reasoning model burned the whole
-      // rate limit budget and slowed the dub down to a crawl.
+      // Use the quality model for evaluation to get stricter, more reliable scoring.
       const content = await callQualityChat(
         [
           {
@@ -1328,13 +1327,14 @@ export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => 
             content:
               'You are a strict bilingual translation quality evaluator and editor. ' +
               'Compare each ORIGINAL (English) sentence with its TRANSLATED sentence. ' +
-              'Score from 0 to 10 (decimals allowed) for: meaning accuracy, completeness, grammar, naturalness, and preservation of intent. ' +
+              'Score from 0 to 10 (decimals allowed) for: meaning accuracy, completeness, grammar, naturalness, clarity, and preservation of intent. ' +
               'Penalise heavily (maximum 5) when a technical term, product name, command or code identifier is misspelled, shortened, merged with another word or missing its first/last letter. ' +
+              'Penalise heavily when technical terms that must remain in English are translated into the local language unnecessarily. ' +
               'Also penalise wrong grammatical gender, number or pronoun agreement. ' +
-              'A score of 8 or higher means the translation is acceptable. ' +
-              'If you notice English words that were left untranslated, suggest an equivalent phrase in the TARGET LANGUAGE based on the whole sentence context (not word-by-word). ' +
+              'A score of 9.5 or higher means the translation is clear, understandable, and acceptable for dubbing. ' +
+              'If you notice English words that were left untranslated, suggest an equivalent phrase in the TARGET LANGUAGE based on the whole sentence context (not word-by-word), except technical terms that must stay in English. ' +
               'Return ONLY valid JSON: {"results":[{"i":number,"s":number,"r":string,"w":[{"e":string,"x":string}]}]}. ' +
-              'One result per input item, same order as given. Keep "r" under 12 words and only include "w" suggestions when the score is below 8.',
+              'One result per input item, same order as given. Keep "r" under 12 words and only include "w" suggestions when the score is below 9.5.',
           },
           {
             role: 'user',
@@ -1344,9 +1344,9 @@ export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => 
           },
         ],
         {
-          fast: true,
+          fast: false,
           temperature: 0.0,
-          maxTokens: 2000,
+          maxTokens: 2200,
           responseFormat: { type: 'json_object' },
         },
       );
@@ -1590,6 +1590,50 @@ export const translateTranscriptSegments = async ({
     });
   }
 
+  // 3b. Final quality enforcement: any segment still below 95% gets one more
+  // quality-model pass with explicit feedback, keeping the best-scoring version.
+  if (!fast) {
+    const stillLow = source
+      .map((_, index) => index)
+      .filter((index) => (bestScores[index] ?? 0) < QUALITY_THRESHOLD);
+    if (stillLow.length > 0) {
+      try {
+        const lowSegments = stillLow.map((i) => source[i]);
+        const lowContext = stillLow.map((i) => ({
+          previous: currentSegments[i].text,
+          score: bestScores[i],
+          reason: evaluations[i]?.reason || '',
+          suggestions: evaluations[i]?.suggestions || [],
+        }));
+        const retried = await translateSegmentsOnce({
+          segments: lowSegments,
+          targetLanguage,
+          highQuality: true,
+          context: lowContext,
+        });
+        const retriedEval = await evaluateTranslationSegments({
+          pairs: stillLow.map((idx, j) => ({ original: source[idx].text, translated: retried[j]?.text || currentSegments[idx].text })),
+          targetLanguage,
+        });
+        stillLow.forEach((idx, j) => {
+          const cand = retried[j];
+          const candScore = typeof retriedEval[j]?.score === 'number' ? retriedEval[j].score : null;
+          if (cand?.text && (bestScores[idx] == null || (candScore ?? -1) >= (bestScores[idx] ?? -1))) {
+            if ((candScore ?? -1) > (bestScores[idx] ?? -1) || !String(currentSegments[idx].text || '').trim()) {
+              currentSegments[idx].text = String(cand.text).trim();
+              currentSegments[idx].spokenText = '';
+              evaluations[idx] = { index: idx, score: candScore, reason: retriedEval[j]?.reason || evaluations[idx]?.reason || '', suggestions: retriedEval[j]?.suggestions || evaluations[idx]?.suggestions || [] };
+              bestScores[idx] = candScore ?? bestScores[idx];
+            }
+          }
+        });
+        console.log(`[translate] final quality pass: ${stillLow.length} segment(s) rechecked`);
+      } catch (e) {
+        console.warn('[translate] final quality pass failed:', e?.message);
+      }
+    }
+  }
+
   // 4. Spoken version for the narration.
   //
   // The subtitles keep the English technical names in Latin script so the
@@ -1829,7 +1873,7 @@ export const translatePublishMetadata = async ({ metadata, targetLanguage, origi
             `You are a professional translator and copywriter. Translate every value of the provided JSON into ${targetLanguage}. ` +
             'Keep the exact same JSON structure and array lengths. ' +
             'Make the title and description natural, fluent, and easy to read. ' +
-            'Never translate technical terms, product names, framework/library names, API names, CLI commands, file paths or code identifiers: keep them exactly as written in clear English/Latin script (for example React, Node.js, Express, MongoDB, API, Docker, npm install, GitHub) inside the translated sentence. ' +
+            'Never translate technical terms, product names, framework/library names, API names, CLI commands, file paths, code identifiers, or concepts learners must know in English: keep them exactly as written in clear English/Latin script (for example Firewall, Port, Ports, DNS, IP, TCP, UDP, HTTP, HTTPS, VPN, React, Node.js, Express, MongoDB, API, Docker, npm install, GitHub). Do NOT translate them to local equivalents like جدار ناري or منافذ. ' +
             'Return ONLY valid JSON with keys: title, description, summary, chapters, keyPoints, openQuestions, tags.',
         },
         {
@@ -1930,7 +1974,7 @@ export const improvePublishSeo = async ({ metadata, targetLanguage = 'en', conte
         content:
           `You are a YouTube SEO and educational copywriting expert. Improve publish metadata in ${targetLanguage} (${lang}) using the provided AI-generated lesson data. ` +
           'Goals: maximize clarity and discoverability while staying accurate to the lesson. ' +
-          'Keep technical terms, product names, CLI commands, file paths, and code identifiers in their correct original/English form when appropriate. ' +
+          'Keep technical terms, product names, CLI commands, file paths, code identifiers, and any concepts learners must know in English in their correct English/Latin form (e.g. Firewall, Port, Ports, DNS, IP, TCP, UDP, VPN). Do NOT translate them to local equivalents like جدار ناري or منافذ in title, description, tags, or hashtags. ' +
           'Return ONLY valid JSON with keys: title, description, tags, hashtags, openQuestions, keyPoints. ' +
           'Rules: ' +
           'title: one compelling, keyword-rich YouTube title (30-65 chars when possible), include lesson number if provided and relevant. ' +
@@ -2022,7 +2066,7 @@ export const generateYouTubeSeoPackage = async ({
     '- snippet.tags: 12-15 عنصرًا، إجمالي الأحرف أقل من 500، تجمع بين المصطلحات العربية والإنجليزية التقنية.',
     '- snippet.categoryId: "27" أو "28".',
     '- snippet.defaultLanguage و snippet.defaultAudioLanguage: "ar".',
-    '- اكتب أسماء الأدوات والبروتوكولات والأنظمة بالإنجليزية بدقة كما يبحث عنها المستخدم العربي (مثل Kali Linux, OpenVPN, Tor Browser, Aircrack-ng, VirtualBox, WPA2/WPA3, Nmap, WhatWeb). لا تغيّر تهجئة أسماء الأدوات/الدورات/الروابط النصية الموجودة في المدخلات.',
+    '- اكتب أسماء الأدوات والبروتوكولات والخدمات والمصطلحات التقنية التي يجب أن يعرفها المتعلم بالإنجليزية بدقة كما هي (مثل Firewall, Port, Ports, DNS, IP, TCP, UDP, HTTP, HTTPS, Kali Linux, OpenVPN, Tor Browser, Nmap, WhatWeb). لا تترجمها لمقابل عربي مثل "جدار ناري" أو "منافذ" في العنوان أو الوصف أو التاجات أو التعليق المثبت؛ اتركها بالإنجليزية داخل النص.',
     '- thumbnail_generation.arabic_overlay_text: عربي قصير جدًا من 2 إلى 4 كلمات كحد أقصى.',
     '- ab_test_titles.series_balanced: اربط الدرس بالسلسلة دون رقم جامد في البداية.',
     '- playlist_and_retention.suggested_next_video_topic: استخدم عنوان/موضوع الدرس التالي من المدخلات كما هو إن وُجد، بدون تحريف.',
