@@ -592,6 +592,18 @@ const GLOSSARY = [
     arabicAliases: [],
   },
   {
+    canonical: "Firefox",
+    aliases: ["firefox", "mozilla firefox", "fire fox"],
+    spoken: { ar: "Fire fox" },
+    arabicAliases: ["فايرفوكس", "فاير فوكس", "فيرفوكس"],
+  },
+  {
+    canonical: "Chrome",
+    aliases: ["chrome", "google chrome"],
+    spoken: { ar: "Chrome" },
+    arabicAliases: ["كروم", "جوجل كروم"],
+  },
+  {
     canonical: "Firewall",
     aliases: ["firewall", "firewalls", "fire wall"],
     spoken: { ar: "Firewall" },

@@ -21,7 +21,7 @@ const ensureDir = (dir) => {
 };
 
 export const ensureUploadsDirs = () => {
-  for (const sub of ['videos', 'dubs', 'lessons', 'subtitles', 'attachments', 'thumbnails', 'courses']) {
+  for (const sub of ['videos', 'dubs', 'lessons', 'subtitles', 'attachments', 'thumbnails', 'courses', 'compilations']) {
     ensureDir(path.join(UPLOADS_ROOT, sub));
   }
 };

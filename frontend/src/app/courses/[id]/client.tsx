@@ -176,6 +176,38 @@ export default function CourseDetailClient({
   const [stagedSubtitlePool, setStagedSubtitlePool] = useState<File[]>([]);
   const [stagingUploading, setStagingUploading] = useState(false);
   const [stagingOverall, setStagingOverall] = useState("");
+
+  type CompilationItem = { videoId: string; order: number; title: string; durationSeconds?: number };
+  type Compilation = {
+    _id: string;
+    title?: string;
+    description?: string;
+    language?: string;
+    voice?: string | null;
+    status: string;
+    progress: number;
+    error?: string | null;
+    durationSeconds?: number;
+    outputUrl?: string | null;
+    subtitlesUrl?: string | null;
+    chapters?: { time: string; seconds: number; title: string }[];
+    items?: CompilationItem[];
+    youtubeVideoId?: string | null;
+    youtubeUrl?: string | null;
+    youtubeVisibility?: string | null;
+    createdAt?: string;
+  };
+  const [compilations, setCompilations] = useState<Compilation[]>([]);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
+  const [mergeLanguage, setMergeLanguage] = useState("ar");
+  const [mergeVoice, setMergeVoice] = useState("");
+  const [mergeTitle, setMergeTitle] = useState("");
+  const [mergeCreating, setMergeCreating] = useState(false);
+  const [mergeVoices, setMergeVoices] = useState<{ name: string; label?: string }[]>([]);
+  const [publishComp, setPublishComp] = useState<Compilation | null>(null);
+  const [publishCompForm, setPublishCompForm] = useState({ title: "", description: "", tags: "", visibility: "private", playlistId: "", channelId: "" });
+  const [publishingComp, setPublishingComp] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
   const [youtube, setYoutube] = useState<YouTubeState | null>(null);
   const [loadingYoutube, setLoadingYoutube] = useState(false);
@@ -239,12 +271,142 @@ export default function CourseDetailClient({
     loadYouTube();
   }, [loadYouTube]);
 
+  const loadCompilations = useCallback(async () => {
+    const res = await api.get<{ items: Compilation[] }>(`/api/courses/${id}/compilations`);
+    if (res.success) setCompilations(res.data?.items || []);
+  }, [id]);
+
+  useEffect(() => {
+    void loadCompilations();
+  }, [loadCompilations]);
+
+  useEffect(() => {
+    const hasRunning = compilations.some((c) => c.status === 'merging' || c.status === 'dubbing');
+    if (!hasRunning) return;
+    const timer = setInterval(() => {
+      void loadCompilations();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [compilations, loadCompilations]);
+
   // Follow the publish run while it is working.
   useEffect(() => {
     if (course?.publishing?.status !== "processing") return;
     const timer = setInterval(load, 2500);
     return () => clearInterval(timer);
   }, [course?.publishing?.status, load]);
+
+  useEffect(() => {
+    if (!mergeOpen) return;
+    const lang = String(mergeLanguage || "ar").split("-")[0];
+    let cancelled = false;
+    (async () => {
+      const res = await api.get<{ voices: Record<string, { name: string; label?: string }[]> }>(
+        `/api/videos/google-voices?language=${encodeURIComponent(lang)}`,
+      );
+      if (cancelled) return;
+      const list = res.success ? (res.data?.voices?.[lang] || []) : [];
+      setMergeVoices(list);
+      if (list.length && !list.some((v) => v.name === mergeVoice)) {
+        setMergeVoice(list[0].name);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [mergeOpen, mergeLanguage]);
+
+  const openMergeModal = () => {
+    const ordered = [...(course?.videos || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const ids = ordered.map((e) => String(e.video?._id || e.videoId || "")).filter(Boolean);
+    setMergeSelectedIds(ids.slice(0, Math.min(10, ids.length)));
+    setMergeLanguage(String(course?.language || "ar"));
+    setMergeTitle(`${course?.title || "Course"} - Compilation`);
+    setMergeOpen(true);
+  };
+
+  const toggleMergeLesson = (videoId: string) => {
+    setMergeSelectedIds((prev) => {
+      const exists = prev.includes(videoId);
+      if (exists) return prev.filter((id) => id !== videoId);
+      return [...prev, videoId];
+    });
+  };
+
+  const createMergeCompilation = async () => {
+    const orderedIds = (course?.videos || [])
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((e) => String(e.video?._id || e.videoId || ""))
+      .filter(Boolean);
+    const selected = orderedIds.filter((id) => mergeSelectedIds.includes(id));
+    if (selected.length < 2) {
+      toast.error("اختر درسَيْن متتاليين على الأقل للدمج.");
+      return;
+    }
+    // enforce consecutive
+    const indexes = selected.map((id) => orderedIds.indexOf(id));
+    for (let i = 1; i < indexes.length; i++) {
+      if (indexes[i] !== indexes[i - 1] + 1) {
+        toast.error("يجب أن تكون الدروس المختارة متتالية في ترتيب الكورس.");
+        return;
+      }
+    }
+    setMergeCreating(true);
+    const res = await api.post<{ compilation: Compilation }>(`/api/courses/${id}/compilations`, {
+      lessonVideoIds: selected,
+      language: mergeLanguage,
+      voice: mergeVoice || undefined,
+      title: mergeTitle.trim() || undefined,
+    });
+    if (res.success) {
+      toast.success(res.message || "تم بدء دمج/دبلجة الفيديو المجمع.");
+      setMergeOpen(false);
+      await loadCompilations();
+    } else {
+      toast.error(res.message || "فشل بدء الدمج.");
+    }
+    setMergeCreating(false);
+  };
+
+  const openPublishCompilation = async (comp: Compilation) => {
+    const res = await api.get<{ compilation: Compilation; publishDefaults: { title: string; description: string; tags: string[] } }>(
+      `/api/courses/${id}/compilations/${comp._id}`,
+    );
+    const c = res.success ? res.data?.compilation || comp : comp;
+    const d = res.data?.publishDefaults;
+    setPublishComp(c);
+    setPublishCompForm({
+      title: d?.title || c.title || "",
+      description: d?.description || c.description || "",
+      tags: (d?.tags || []).join(", "),
+      visibility: c.youtubeVisibility || "private",
+      playlistId: course?.playlistId || course?.youtubePlaylistId || "",
+      channelId: course?.channelId || "",
+    });
+  };
+
+  const publishCompilationNow = async () => {
+    if (!publishComp) return;
+    setPublishingComp(true);
+    const res = await api.post<{ youtubeUrl?: string }>(`/api/courses/${id}/compilations/${publishComp._id}/publish`, {
+      title: publishCompForm.title,
+      description: publishCompForm.description,
+      tags: publishCompForm.tags.split(",").map((t) => t.trim()).filter(Boolean),
+      visibility: publishCompForm.visibility,
+      playlistId: publishCompForm.playlistId || undefined,
+      channelId: publishCompForm.channelId || undefined,
+      updateOnly: Boolean(publishComp.youtubeVideoId),
+    });
+    if (res.success) {
+      toast.success(res.message || "تم نشر الفيديو المجمع على يوتيوب.");
+      setPublishComp(null);
+      await loadCompilations();
+    } else {
+      toast.error(res.message || "فشل نشر الفيديو المجمع.");
+    }
+    setPublishingComp(false);
+  };
 
   const hasVersion = (entry: CourseVideo, lang: string) =>
     Boolean(
@@ -1015,6 +1177,142 @@ export default function CourseDetailClient({
                         </Button>
                       </div>
                     </>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>دمج دروس في فيديو واحد (Compilation)</CardTitle>
+                  <CardDescription>
+                    اختر دروسًا متتالية من الكورس، اختر صوت الدبلجة، وسيتم دمجها ودبلجتها في فيديو واحد طويل ثم يمكنك نشره مرة واحدة على يوتيوب مع Chapters.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" onClick={openMergeModal}>دمج دروس مختارة</Button>
+                    <Button type="button" variant="outline" onClick={() => void loadCompilations()}>تحديث</Button>
+                  </div>
+
+                  {compilations.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">لا يوجد فيديوهات مجمعة بعد.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {compilations.map((comp) => (
+                        <div key={comp._id} className="rounded-md border p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="font-medium">{comp.title || "Compilation"}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {languageLabel(comp.language || "ar")} • {comp.durationSeconds ? `${Math.round((comp.durationSeconds || 0) / 60)} min` : ""}
+                                {comp.items?.length ? ` • ${comp.items.length} lessons` : ""}
+                              </p>
+                            </div>
+                            <Badge variant={comp.status === "completed" ? "default" : comp.status === "failed" ? "destructive" : "secondary"}>
+                              {comp.status} {comp.progress ?? 0}%
+                            </Badge>
+                          </div>
+                          {(comp.status === "merging" || comp.status === "dubbing") && <Progress value={comp.progress || 0} />}
+                          {comp.error ? <p className="text-xs text-destructive">{comp.error}</p> : null}
+                          {Array.isArray(comp.chapters) && comp.chapters.length > 0 && (
+                            <div className="text-xs text-muted-foreground">
+                              <span className="font-medium">Chapters: </span>
+                              {comp.chapters.slice(0, 4).map((c) => `${c.time} ${c.title}`).join(" • ")}
+                              {comp.chapters.length > 4 ? " ..." : ""}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            {comp.outputUrl ? <a className={buttonVariants({ variant: "outline", size: "sm" })} href={comp.outputUrl} target="_blank" rel="noreferrer">فتح الفيديو</a> : null}
+                            {comp.youtubeUrl ? <a className={buttonVariants({ variant: "outline", size: "sm" })} href={comp.youtubeUrl} target="_blank" rel="noreferrer">YouTube</a> : null}
+                            <Button type="button" size="sm" disabled={comp.status !== "completed"} onClick={() => void openPublishCompilation(comp)}>
+                              {comp.youtubeVideoId ? "تحديث/نشر" : "نشر على يوتيوب"}
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {mergeOpen && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                      <div className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-lg bg-background p-4 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-lg font-semibold">دمج دروس متتالية ودبلجتها</h3>
+                          <Button variant="ghost" onClick={() => setMergeOpen(false)}>إغلاق</Button>
+                        </div>
+                        <div className="grid gap-3 md:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <Label>عنوان الفيديو المجمع</Label>
+                            <Input value={mergeTitle} onChange={(e) => setMergeTitle(e.target.value)} />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label>لغة الدبلجة</Label>
+                            <select className={fieldClass} value={mergeLanguage} onChange={(e) => setMergeLanguage(e.target.value)}>
+                              {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+                            </select>
+                          </div>
+                          <div className="space-y-1.5 md:col-span-2">
+                            <Label>الصوت</Label>
+                            <select className={fieldClass} value={mergeVoice} onChange={(e) => setMergeVoice(e.target.value)}>
+                              <option value="">الصوت الافتراضي</option>
+                              {mergeVoices.map((v) => <option key={v.name} value={v.name}>{v.label || v.name}</option>)}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <Label>اختر الدروس المتتالية بالترتيب</Label>
+                          <div className="max-h-72 overflow-auto rounded-md border">
+                            {(course?.videos || []).slice().sort((a,b)=>(a.order??0)-(b.order??0)).map((entry, idx) => {
+                              const vid = String(entry.video?._id || entry.videoId || "");
+                              const checked = mergeSelectedIds.includes(vid);
+                              return (
+                                <label key={`${vid}-${idx}`} className="flex items-center gap-2 border-b px-3 py-2 text-sm last:border-b-0">
+                                  <input type="checkbox" checked={checked} onChange={() => toggleMergeLesson(vid)} />
+                                  <span className="w-8 text-muted-foreground">{idx + 1}</span>
+                                  <span className="flex-1">{entry.video?.title || vid || `Lesson ${idx+1}`}</span>
+                                  <span className="text-xs text-muted-foreground">{entry.video?.status || ""}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                          <p className="text-xs text-muted-foreground">سيتم دمج الدروس المختارة بالترتيب. يجب أن تكون متتالية. كل درس يجب أن يحتوي على transcript segments / ملف ترجمة مرفوع.</p>
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <Button variant="outline" onClick={() => setMergeOpen(false)}>إلغاء</Button>
+                          <Button onClick={() => void createMergeCompilation()} disabled={mergeCreating}>
+                            {mergeCreating ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />جاري البدء...</> : "ابدأ الدمج والدبلجة"}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {publishComp && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                      <div className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-lg bg-background p-4 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-lg font-semibold">نشر الفيديو المجمع على يوتيوب</h3>
+                          <Button variant="ghost" onClick={() => setPublishComp(null)}>إغلاق</Button>
+                        </div>
+                        <div className="space-y-3">
+                          <div className="space-y-1.5"><Label>العنوان</Label><Input value={publishCompForm.title} onChange={(e)=>setPublishCompForm(p=>({...p,title:e.target.value}))} /></div>
+                          <div className="space-y-1.5"><Label>الوصف (يتضمن Chapters بالدقائق)</Label><textarea className="min-h-[180px] w-full rounded-md border p-2 text-sm" value={publishCompForm.description} onChange={(e)=>setPublishCompForm(p=>({...p,description:e.target.value}))} /></div>
+                          <div className="space-y-1.5"><Label>Tags (comma separated)</Label><Input value={publishCompForm.tags} onChange={(e)=>setPublishCompForm(p=>({...p,tags:e.target.value}))} /></div>
+                          <div className="grid gap-3 md:grid-cols-3">
+                            <div className="space-y-1.5"><Label>Visibility</Label><select className={fieldClass} value={publishCompForm.visibility} onChange={(e)=>setPublishCompForm(p=>({...p,visibility:e.target.value}))}><option value="private">private</option><option value="unlisted">unlisted</option><option value="public">public</option></select></div>
+                            <div className="space-y-1.5"><Label>Channel ID</Label><Input value={publishCompForm.channelId} onChange={(e)=>setPublishCompForm(p=>({...p,channelId:e.target.value}))} /></div>
+                            <div className="space-y-1.5"><Label>Playlist ID</Label><Input value={publishCompForm.playlistId} onChange={(e)=>setPublishCompForm(p=>({...p,playlistId:e.target.value}))} /></div>
+                          </div>
+                          {publishComp.youtubeUrl ? <p className="text-xs text-muted-foreground">الفيديو منشور مسبقًا: <a href={publishComp.youtubeUrl} target="_blank" rel="noreferrer" className="underline">{publishComp.youtubeUrl}</a> - سيتم تحديث البيانات إذا اخترت النشر.</p> : null}
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <Button variant="outline" onClick={() => setPublishComp(null)}>إلغاء</Button>
+                          <Button onClick={() => void publishCompilationNow()} disabled={publishingComp}>
+                            {publishingComp ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />جاري النشر...</> : (publishComp.youtubeVideoId ? "تحديث على يوتيوب" : "نشر على يوتيوب")}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </CardContent>
               </Card>

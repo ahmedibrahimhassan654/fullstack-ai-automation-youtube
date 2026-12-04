@@ -2,6 +2,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import Course from '../models/Course.js';
 import Video from '../models/Video.js';
 import User from '../models/User.js';
+import CourseCompilation from '../models/CourseCompilation.js';
 import { saveBufferLocally } from '../services/storage.service.js';
 import { publishCourseToYouTube } from '../services/coursePublish.service.js';
 import {
@@ -11,7 +12,18 @@ import {
 import {
   createYouTubePlaylist,
   getValidYouTubeAccessToken,
+  publishYouTubeVideo,
+  updateYouTubeVideo,
+  setYouTubeThumbnail,
+  addVideoToPlaylist,
 } from '../services/youtubePublish.service.js';
+import { buildPublishDescription } from '../services/publishScheduler.service.js';
+import {
+  createCourseCompilation,
+  listCourseCompilations,
+  getCourseCompilation,
+  runCourseCompilation,
+} from '../services/compilation.service.js';
 
 const SUPPORTED_LANGUAGES = new Set([
   'en', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'ar', 'hi', 'zh', 'ja', 'ko', 'tr', 'nl', 'pl',
@@ -700,5 +712,187 @@ export const reorderCourseVideos = asyncHandler(async (req, res) => {
     success: true,
     message: 'Course order updated',
     data: { course: withSummary(course.toObject()) },
+  });
+});
+
+const compilationYouTubeFields = '+youtube.accessToken +youtube.refreshToken +youtubeAccounts.accessToken +youtubeAccounts.refreshToken';
+
+const buildCompilationChaptersText = (chapters = []) =>
+  (chapters || [])
+    .filter((c) => c?.title)
+    .map((c) => `${c.time || '00:00'} ${String(c.title).trim()}`)
+    .join('\n');
+
+const buildCompilationDefaultMetadata = (compilation, course) => {
+  const chapters = Array.isArray(compilation?.chapters) ? compilation.chapters : [];
+  const chaptersText = buildCompilationChaptersText(chapters);
+  const lessonTitles = (compilation?.items || []).map((i) => i.title).filter(Boolean);
+  const title = String(compilation?.title || course?.title || 'Course Compilation').slice(0, 100);
+  const summary = `مجموعة دروس مجمعة من كورس ${course?.title || ''}`.trim();
+  const descriptionParts = [
+    summary,
+    '',
+    chaptersText ? 'Chapters / الفصول:' : null,
+    chaptersText || null,
+    '',
+    lessonTitles.length ? `Lessons included: ${lessonTitles.join(' | ')}` : null,
+  ].filter(Boolean);
+  return {
+    title,
+    description: descriptionParts.join('\n').slice(0, 5000),
+    tags: [course?.title, compilation?.language, 'course', 'compilation', ...(lessonTitles.slice(0, 8) || [])].filter(Boolean),
+    chapters,
+  };
+};
+
+export const listCompilations = asyncHandler(async (req, res) => {
+  const course = await Course.findOne({ _id: req.params.id, owner: req.user._id }).select('_id');
+  if (!course) {
+    const err = new Error('Course not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  const items = await listCourseCompilations({ courseId: course._id, ownerId: req.user._id });
+  res.status(200).json({ success: true, data: { items } });
+});
+
+export const createCompilation = asyncHandler(async (req, res) => {
+  const lessonVideoIds = Array.isArray(req.body?.lessonVideoIds) ? req.body.lessonVideoIds : [];
+  const language = String(req.body?.language || '').trim() || 'ar';
+  const voice = String(req.body?.voice || '').trim() || null;
+  const title = String(req.body?.title || '').trim() || null;
+
+  const compilation = await createCourseCompilation({
+    courseId: req.params.id,
+    ownerId: req.user._id,
+    lessonVideoIds,
+    language,
+    voice,
+    title,
+  });
+
+  runCourseCompilation({ compilationId: compilation._id }).catch((error) => {
+    console.error('[createCompilation] background failed:', error);
+  });
+
+  const fresh = await CourseCompilation.findById(compilation._id).lean();
+  res.status(202).json({ success: true, message: 'Compilation started', data: { compilation: fresh } });
+});
+
+export const getCompilation = asyncHandler(async (req, res) => {
+  const compilation = await getCourseCompilation({
+    courseId: req.params.id,
+    compilationId: req.params.compilationId,
+    ownerId: req.user._id,
+  });
+  if (!compilation) {
+    const err = new Error('Compilation not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  const course = await Course.findOne({ _id: req.params.id, owner: req.user._id }).lean();
+  const defaults = buildCompilationDefaultMetadata(compilation, course);
+  res.status(200).json({ success: true, data: { compilation, publishDefaults: defaults } });
+});
+
+export const publishCompilation = asyncHandler(async (req, res) => {
+  const course = await Course.findOne({ _id: req.params.id, owner: req.user._id });
+  if (!course) { const err = new Error('Course not found'); err.statusCode = 404; throw err; }
+  const compilation = await CourseCompilation.findOne({ _id: req.params.compilationId, course: course._id, owner: req.user._id });
+  if (!compilation) { const err = new Error('Compilation not found'); err.statusCode = 404; throw err; }
+  if (compilation.status !== 'completed' || !compilation.outputUrl) {
+    const err = new Error('Compilation is not ready for publishing yet');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const user = await User.findById(req.user._id).select(compilationYouTubeFields);
+  const channelId = String(req.body?.channelId || course.channelId || '').trim() || null;
+  const playlistId = String(req.body?.playlistId || course.playlistId || course.youtubePlaylistId || '').trim() || null;
+  const accessToken = await getValidYouTubeAccessToken(user, channelId);
+
+  const defaults = buildCompilationDefaultMetadata(compilation.toObject(), course.toObject());
+  const title = String(req.body?.title || defaults.title || '').replace(/[<>]/g, '').slice(0, 100).trim();
+  const description = buildPublishDescription({
+    description: String(req.body?.description || defaults.description || ''),
+    playlistId,
+    channelId,
+    courseTitle: course.title,
+  });
+  const tags = Array.isArray(req.body?.tags)
+    ? req.body.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 30)
+    : defaults.tags.slice(0, 30);
+  const visibility = String(req.body?.visibility || 'private').trim() || 'private';
+  const categoryId = String(req.body?.categoryId || '27').trim() || '27';
+  const videoLanguage = String(req.body?.videoLanguage || compilation.language || 'ar').trim();
+
+  const metadata = {
+    title,
+    description,
+    tags,
+    categoryId,
+    visibility,
+    mimeType: 'video/mp4',
+    videoLanguage,
+    madeForKids: Boolean(req.body?.madeForKids),
+  };
+
+  let youtubeVideoId = compilation.youtubeVideoId;
+  const updateOnly = Boolean(req.body?.updateOnly) && youtubeVideoId;
+  if (updateOnly) {
+    await updateYouTubeVideo(accessToken, youtubeVideoId, metadata);
+  } else {
+    const mediaRes = await fetch(compilation.outputUrl);
+    if (!mediaRes.ok) {
+      const err = new Error(`Failed to download compilation media (${mediaRes.status})`);
+      err.statusCode = 502;
+      throw err;
+    }
+    const mediaBuffer = Buffer.from(await mediaRes.arrayBuffer());
+    const uploaded = await publishYouTubeVideo(accessToken, metadata, mediaBuffer);
+    youtubeVideoId = uploaded.id;
+  }
+
+  let playlistItemId = compilation.youtubePlaylistItemId || null;
+  if (playlistId && youtubeVideoId) {
+    try {
+      if (!playlistItemId) {
+        const added = await addVideoToPlaylist(accessToken, playlistId, youtubeVideoId);
+        playlistItemId = added?.id || null;
+      }
+    } catch (error) {
+      console.warn('[publishCompilation] playlist add failed:', error?.message);
+    }
+  }
+
+  const thumbnailUrl = String(req.body?.thumbnailUrl || '').trim();
+  if (thumbnailUrl && youtubeVideoId) {
+    try {
+      const tRes = await fetch(thumbnailUrl);
+      if (tRes.ok) {
+        const buf = Buffer.from(await tRes.arrayBuffer());
+        const contentType = tRes.headers.get('content-type') || 'image/jpeg';
+        await setYouTubeThumbnail(accessToken, youtubeVideoId, buf, contentType);
+      }
+    } catch (error) {
+      console.warn('[publishCompilation] thumbnail failed:', error?.message);
+    }
+  }
+
+  compilation.youtubeVideoId = youtubeVideoId;
+  compilation.youtubeUrl = youtubeVideoId ? `https://www.youtube.com/watch?v=${youtubeVideoId}` : compilation.youtubeUrl;
+  compilation.youtubePublishedAt = compilation.youtubePublishedAt || new Date();
+  compilation.youtubePlaylistId = playlistId || compilation.youtubePlaylistId;
+  compilation.youtubePlaylistItemId = playlistItemId;
+  compilation.youtubeVisibility = visibility;
+  compilation.youtubeTitle = title;
+  compilation.youtubeDescription = description;
+  compilation.youtubeTags = tags;
+  await compilation.save();
+
+  res.status(200).json({
+    success: true,
+    message: updateOnly ? 'Compilation metadata updated on YouTube' : 'Compilation published on YouTube',
+    data: { compilation: compilation.toObject(), youtubeUrl: compilation.youtubeUrl },
   });
 });

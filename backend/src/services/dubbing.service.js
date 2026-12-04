@@ -516,7 +516,8 @@ export const planDubTiming = ({ totalSpeechSeconds, videoDuration }) => {
   return Math.min(MAX_TEMPO, required);
 };
 
-export const generateDubbedVideo = async ({ video, language, voice = null, elevenLabsVoiceId = null, onProgress = null }) => {
+export const generateDubbedVideo = async ({ video, language, voice = null, elevenLabsVoiceId = null, onProgress = null, sourcePathOverride = null, outputSubdir = 'dubs', outputNamePrefix = null }) => {
+  const fileId = outputNamePrefix || String(video?._id || 'compilation');
   // Local storage is used for dub output (Cloudinary uploads disabled).
 
   const videoDuration = Math.max(0, Number(video.durationSeconds) || 0);
@@ -619,7 +620,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
         if (tts?.buffer?.length) {
           const f = path.join(
             TEMP_DIR,
-            `dub-tts-${video._id}-${language}-${i}-${Date.now()}.mp3`,
+            `dub-tts-${fileId}-${language}-${i}-${Date.now()}.mp3`,
           );
           tempFiles.push(f);
           fs.writeFileSync(f, tts.buffer);
@@ -644,7 +645,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
           if (tts?.buffer?.length) {
             const f = path.join(
               TEMP_DIR,
-              `dub-tts-${video._id}-${language}-${i}-${Date.now()}-el.mp3`,
+              `dub-tts-${fileId}-${language}-${i}-${Date.now()}-el.mp3`,
             );
             tempFiles.push(f);
             fs.writeFileSync(f, tts.buffer);
@@ -678,7 +679,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
           if (tts?.buffer?.length) {
             const f = path.join(
               TEMP_DIR,
-              `dub-tts-${video._id}-${language}-${i}-${Date.now()}-gcp.mp3`,
+              `dub-tts-${fileId}-${language}-${i}-${Date.now()}-gcp.mp3`,
             );
             tempFiles.push(f);
             fs.writeFileSync(f, tts.buffer);
@@ -742,7 +743,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
     if (leadingGap > 0.02) {
       const silenceFile = path.join(
         TEMP_DIR,
-        `dub-silence-${video._id}-${index}-${Date.now()}.wav`,
+        `dub-silence-${fileId}-${index}-${Date.now()}.wav`,
       );
       tempFiles.push(silenceFile);
       if (await createSilenceWav(leadingGap, silenceFile)) {
@@ -759,7 +760,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
     // rather than speeding up to unintelligible levels.
     const fittedFile = path.join(
       TEMP_DIR,
-      `dub-fit-${video._id}-${language}-${index}-${Date.now()}.wav`,
+      `dub-fit-${fileId}-${language}-${index}-${Date.now()}.wav`,
     );
     tempFiles.push(fittedFile);
 
@@ -789,7 +790,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
   if (videoDuration > cursor + 0.02) {
     const trailingFile = path.join(
       TEMP_DIR,
-      `dub-tail-${video._id}-${Date.now()}.wav`,
+      `dub-tail-${fileId}-${Date.now()}.wav`,
     );
     tempFiles.push(trailingFile);
     if (await createSilenceWav(videoDuration - cursor, trailingFile)) {
@@ -802,7 +803,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
     throw new Error('Audio timeline assembly produced no clips');
   }
 
-  const listFile = path.join(TEMP_DIR, `dub-concat-${video._id}-${Date.now()}.txt`);
+  const listFile = path.join(TEMP_DIR, `dub-concat-${fileId}-${Date.now()}.txt`);
   tempFiles.push(listFile);
   fs.writeFileSync(
     listFile,
@@ -813,7 +814,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
 
   const mergedAudio = path.join(
     TEMP_DIR,
-    `dub-merged-${video._id}-${language}-${Date.now()}.wav`,
+    `dub-merged-${fileId}-${language}-${Date.now()}.wav`,
   );
   tempFiles.push(mergedAudio);
 
@@ -832,7 +833,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
 
   const outputFile = path.join(
     TEMP_DIR,
-    `dubbed-${video._id}-${language}-${Date.now()}.mp4`,
+    `dubbed-${fileId}-${language}-${Date.now()}.mp4`,
   );
   tempFiles.push(outputFile);
 
@@ -841,7 +842,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
   if (burnSegments.length > 0) {
     subtitleFile = path.join(
       TEMP_DIR,
-      `dub-subs-${video._id}-${language}-${Date.now()}.srt`,
+      `dub-subs-${fileId}-${language}-${Date.now()}.srt`,
     );
     tempFiles.push(subtitleFile);
     fs.writeFileSync(subtitleFile, toSrt(burnSegments), 'utf8');
@@ -871,7 +872,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
         ? `afade=t=out:st=${fadeStart.toFixed(3)}:d=0.6`
         : null;
 
-    const sourceInput = resolveSourcePath(video) || video.publicUrl;
+    const sourceInput = sourcePathOverride || resolveSourcePath(video) || video.publicUrl;
     const args = [
       '-y',
       '-i',
@@ -900,14 +901,14 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
 
     const result = await storeFile({
       filePath: outputFile,
-      subdir: 'dubs',
+      subdir: outputSubdir,
       originalName: path.basename(outputFile),
       mimeType: 'video/mp4',
       // If the source is local (Cloudinary limit/quota case), keep outputs local too.
       preferLocal: env.storageProvider === 'local' || isLocalStorage(video),
       cloudinaryOptions: {
         resource_type: 'video',
-        folder: `${env.cloudinaryFolder}/dubs`,
+        folder: `${env.cloudinaryFolder}/${outputSubdir}`,
         use_filename: true,
         unique_filename: true,
         overwrite: false,

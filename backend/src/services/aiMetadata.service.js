@@ -1,54 +1,57 @@
-import { env } from '../config/env.js';
+import { env } from "../config/env.js";
 import {
   normalizeTechnicalSource,
   repairTechnicalTerms,
-} from './technicalTerms.service.js';
+} from "./technicalTerms.service.js";
 
 const EGYPTIAN_ARABIC_RULES = `You are an expert AI Audio Translation & Transcription Agent specializing in Egyptian Arabic. Follow these core principles: deliver authentic modern Egyptian Arabic (اللهجة المصرية); maintain Arabic grammar, pronouns, verb conjugations and gender agreement; identify technical English terms without natural Arabic translations and keep them in English when needed; adapt speech patterns into clear, natural, well-structured text while preserving educational intent.`;
 
 const stripMarkdown = (text) =>
-  String(text || '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/\*\*(.*?)\*\*/g, '$1')
-    .replace(/\*(.*?)\*/g, '$1')
-    .replace(/__(.*?)__/g, '$1')
-    .replace(/_(.*?)_/g, '$1')
-    .replace(/^#{1,6}\s*/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/[ \t]{2,}/g, ' ')
+  String(text || "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/__(.*?)__/g, "$1")
+    .replace(/_(.*?)_/g, "$1")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
 
-const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODEL_QUALITY = env.aiModelQuality || 'openai/gpt-oss-120b';
-const GROQ_MODEL_FAST = env.aiModelFast || 'openai/gpt-oss-20b';
+const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_MODEL_QUALITY = env.aiModelQuality || "openai/gpt-oss-120b";
+const GROQ_MODEL_FAST = env.aiModelFast || "openai/gpt-oss-20b";
 
 // gpt-oss models are reasoning models: they spend thousands of tokens on
 // hidden reasoning before answering, which is what exhausted the rate limit.
-const isReasoningModel = (model) => /gpt-oss/i.test(String(model || ''));
+const isReasoningModel = (model) => /gpt-oss/i.test(String(model || ""));
 
 const resolveProvider = () => {
-  const p = String(env.aiProvider || 'groq').toLowerCase();
-  if (p === 'ollama' || p === 'gemini' || p === 'deepseek' || p === 'crowllm') return p;
-  return 'groq';
+  const p = String(env.aiProvider || "groq").toLowerCase();
+  if (p === "ollama" || p === "gemini" || p === "deepseek" || p === "crowllm")
+    return p;
+  return "groq";
 };
 
 const callOllamaCompletionOnce = async (messages, extra = {}) => {
-  const baseUrl = env.ollamaBaseUrl.replace(/\/$/, '');
+  const baseUrl = env.ollamaBaseUrl.replace(/\/$/, "");
   const url = `${baseUrl}/v1/chat/completions`;
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { "Content-Type": "application/json" };
   if (env.ollamaApiKey) headers.Authorization = `Bearer ${env.ollamaApiKey}`;
 
   const response = await fetch(url, {
-    method: 'POST',
+    method: "POST",
     headers,
     body: JSON.stringify({
       model: extra.model || env.ollamaModel,
       messages,
       temperature: extra.temperature ?? 0.2,
       max_tokens: extra.maxTokens ?? 2048,
-      ...(extra.responseFormat ? { response_format: extra.responseFormat } : {}),
+      ...(extra.responseFormat
+        ? { response_format: extra.responseFormat }
+        : {}),
     }),
     // A local model is slower than the hosted ones, so it gets more time.
     signal: AbortSignal.timeout(900000),
@@ -56,77 +59,44 @@ const callOllamaCompletionOnce = async (messages, extra = {}) => {
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = data?.error?.message || data?.message || `Ollama chat failed (${response.status})`;
+    const message =
+      data?.error?.message ||
+      data?.message ||
+      `Ollama chat failed (${response.status})`;
     const err = new Error(message);
     err.statusCode = response.status;
     throw err;
   }
-  return data?.choices?.[0]?.message?.content || '';
+  return data?.choices?.[0]?.message?.content || "";
 };
 
 const callDeepSeekCompletionOnce = async (messages, extra = {}) => {
   if (!env.deepseekApiKey) {
-    const err = new Error('DEEPSEEK_API_KEY is not configured');
+    const err = new Error("DEEPSEEK_API_KEY is not configured");
     err.statusCode = 500;
     throw err;
   }
-  const defaultModel =
-    String(env.aiModelQuality || '').toLowerCase().includes('deepseek')
-      ? env.aiModelQuality
-      : 'deepseek-chat';
+  const defaultModel = String(env.aiModelQuality || "")
+    .toLowerCase()
+    .includes("deepseek")
+    ? env.aiModelQuality
+    : "deepseek-chat";
   const model = extra.model || defaultModel;
 
-  const response = await fetch(`${env.deepseekBaseUrl.replace(/\/$/, '')}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.deepseekApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: extra.temperature ?? 0.2,
-      max_tokens: extra.maxTokens ?? 2048,
-      response_format: extra.responseFormat,
-    }),
-    signal: AbortSignal.timeout(300000),
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = data?.error?.message || data?.message || `DeepSeek chat failed (${response.status})`;
-    const err = new Error(message);
-    err.statusCode = response.status;
-    throw err;
-  }
-  return data?.choices?.[0]?.message?.content || '';
-};
-
-const callCrowllmCompletionOnce = async (messages, extra = {}) => {
-  if (!env.crowllmApiKey) {
-    const err = new Error('CROWLLM_API_KEY is not configured');
-    err.statusCode = 500;
-    throw err;
-  }
-  const model =
-    extra.model ||
-    env.crowllmModel ||
-    (extra.fast ? 'gpt-4o-mini:free' : 'qwen-3.6-plus:free');
-
   const response = await fetch(
-    `${String(env.crowllmBaseUrl || 'https://crowllm.com/v1').replace(/\/$/, '')}/chat/completions`,
+    `${env.deepseekBaseUrl.replace(/\/$/, "")}/chat/completions`,
     {
-      method: 'POST',
+      method: "POST",
       headers: {
-        Authorization: `Bearer ${env.crowllmApiKey}`,
-        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.deepseekApiKey}`,
+        "Content-Type": "application/json",
       },
       body: JSON.stringify({
         model,
         messages,
         temperature: extra.temperature ?? 0.2,
         max_tokens: extra.maxTokens ?? 2048,
-        ...(extra.responseFormat ? { response_format: extra.responseFormat } : {}),
+        response_format: extra.responseFormat,
       }),
       signal: AbortSignal.timeout(300000),
     },
@@ -135,47 +105,95 @@ const callCrowllmCompletionOnce = async (messages, extra = {}) => {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message =
-      data?.error?.message || data?.message || `CrowLLM chat failed (${response.status})`;
+      data?.error?.message ||
+      data?.message ||
+      `DeepSeek chat failed (${response.status})`;
     const err = new Error(message);
     err.statusCode = response.status;
     throw err;
   }
-  return data?.choices?.[0]?.message?.content || '';
+  return data?.choices?.[0]?.message?.content || "";
+};
+
+const callCrowllmCompletionOnce = async (messages, extra = {}) => {
+  if (!env.crowllmApiKey) {
+    const err = new Error("CROWLLM_API_KEY is not configured");
+    err.statusCode = 500;
+    throw err;
+  }
+  const model =
+    extra.model ||
+    env.crowllmModel ||
+    (extra.fast ? "gpt-4o-mini:free" : "qwen-3.6-plus:free");
+
+  const response = await fetch(
+    `${String(env.crowllmBaseUrl || "https://crowllm.com/v1").replace(/\/$/, "")}/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.crowllmApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: extra.temperature ?? 0.2,
+        max_tokens: extra.maxTokens ?? 2048,
+        ...(extra.responseFormat
+          ? { response_format: extra.responseFormat }
+          : {}),
+      }),
+      signal: AbortSignal.timeout(300000),
+    },
+  );
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message =
+      data?.error?.message ||
+      data?.message ||
+      `CrowLLM chat failed (${response.status})`;
+    const err = new Error(message);
+    err.statusCode = response.status;
+    throw err;
+  }
+  return data?.choices?.[0]?.message?.content || "";
 };
 
 const callChatCompletionOnce = async (messages, extra = {}) => {
   const provider = extra?.provider || resolveProvider();
 
-  if (provider === 'ollama') {
+  if (provider === "ollama") {
     return callOllamaCompletionOnce(messages, extra);
   }
 
-  if (provider === 'deepseek') {
+  if (provider === "deepseek") {
     return callDeepSeekCompletionOnce(messages, extra);
   }
 
-  if (provider === 'crowllm') {
+  if (provider === "crowllm") {
     return callCrowllmCompletionOnce(messages, extra);
   }
 
-  if (provider === 'gemini') {
+  if (provider === "gemini") {
     if (!env.geminiApiKey) {
-      const err = new Error('GEMINI_API_KEY is not configured');
+      const err = new Error("GEMINI_API_KEY is not configured");
       err.statusCode = 500;
       throw err;
     }
-    const defaultGeminiModel =
-      String(env.aiModelQuality || '').toLowerCase().includes('gemini')
-        ? env.aiModelQuality
-        : 'gemini-3.5-flash-lite';
+    const defaultGeminiModel = String(env.aiModelQuality || "")
+      .toLowerCase()
+      .includes("gemini")
+      ? env.aiModelQuality
+      : "gemini-3.5-flash-lite";
     const model = extra.model || defaultGeminiModel;
     const response = await fetch(
-      `${env.geminiBaseUrl.replace(/\/$/, '')}/chat/completions`,
+      `${env.geminiBaseUrl.replace(/\/$/, "")}/chat/completions`,
       {
-        method: 'POST',
+        method: "POST",
         headers: {
           Authorization: `Bearer ${env.geminiApiKey}`,
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
           model,
@@ -190,27 +208,30 @@ const callChatCompletionOnce = async (messages, extra = {}) => {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const message =
-        data?.error?.message || data?.message || `Gemini chat failed (${response.status})`;
+        data?.error?.message ||
+        data?.message ||
+        `Gemini chat failed (${response.status})`;
       const err = new Error(message);
       err.statusCode = response.status;
       throw err;
     }
-    return data?.choices?.[0]?.message?.content || '';
+    return data?.choices?.[0]?.message?.content || "";
   }
 
   if (!env.groqApiKey) {
-    const err = new Error('GROQ_API_KEY is not configured');
+    const err = new Error("GROQ_API_KEY is not configured");
     err.statusCode = 500;
     throw err;
   }
 
-  const model = extra.model || (extra.fast ? GROQ_MODEL_FAST : GROQ_MODEL_QUALITY);
+  const model =
+    extra.model || (extra.fast ? GROQ_MODEL_FAST : GROQ_MODEL_QUALITY);
 
   const response = await fetch(GROQ_CHAT_URL, {
-    method: 'POST',
+    method: "POST",
     headers: {
       Authorization: `Bearer ${env.groqApiKey}`,
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
     },
     body: JSON.stringify({
       model,
@@ -221,24 +242,27 @@ const callChatCompletionOnce = async (messages, extra = {}) => {
       // gpt-oss burns thousands of reasoning tokens per call. On the free
       // 8k tokens-per-minute tier that starves the translation and the
       // remaining batches silently fall back to the source language.
-      ...(isReasoningModel(model) ? { reasoning_effort: 'low' } : {}),
+      ...(isReasoningModel(model) ? { reasoning_effort: "low" } : {}),
     }),
     signal: AbortSignal.timeout(300000),
   });
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = data?.error?.message || data?.message || `Groq chat failed (${response.status})`;
+    const message =
+      data?.error?.message ||
+      data?.message ||
+      `Groq chat failed (${response.status})`;
     const err = new Error(message);
     err.statusCode = response.status;
     throw err;
   }
 
-  return data?.choices?.[0]?.message?.content || '';
+  return data?.choices?.[0]?.message?.content || "";
 };
 
 const retryDelayMs = (error, attempt) => {
-  const message = String(error?.message || '');
+  const message = String(error?.message || "");
   const match = message.match(/try again in ([0-9.]+)\s*s/i);
   if (match) {
     const seconds = Number(match[1]);
@@ -268,13 +292,14 @@ const isProviderCoolingDown = (provider) => {
 };
 
 const coolDownProvider = (provider, error) => {
-  const message = String(error?.message || '');
+  const message = String(error?.message || "");
   const match = message.match(/try again in ([0-9.]+)\s*(ms|s|m|h)/i);
   let waitMs = 10 * 60 * 1000;
   if (match) {
     const value = Number(match[1]);
     const unit = match[2].toLowerCase();
-    const factor = unit === 'ms' ? 1 : unit === 's' ? 1000 : unit === 'm' ? 60000 : 3600000;
+    const factor =
+      unit === "ms" ? 1 : unit === "s" ? 1000 : unit === "m" ? 60000 : 3600000;
     waitMs = value * factor;
   }
   // Never skip a provider for less than a minute, and never for more than a
@@ -303,7 +328,7 @@ const isOllamaRunning = async () => {
   ollamaCheckedAt = now;
   try {
     const res = await fetch(
-      `${String(env.ollamaBaseUrl || '').replace(/\/$/, '')}/api/tags`,
+      `${String(env.ollamaBaseUrl || "").replace(/\/$/, "")}/api/tags`,
       { signal: AbortSignal.timeout(1500) },
     );
     ollamaAvailable = res.ok;
@@ -316,36 +341,40 @@ const isOllamaRunning = async () => {
 const availableProviders = async () => {
   const list = [];
   const preferred = resolveProvider();
-  if (env.groqApiKey && !disabledProviders.has('groq') && !isProviderCoolingDown('groq')) {
-    list.push('groq');
+  if (
+    env.groqApiKey &&
+    !disabledProviders.has("groq") &&
+    !isProviderCoolingDown("groq")
+  ) {
+    list.push("groq");
   }
   // Gemini is a real fallback whenever the key exists - it gives the
   // translation a second engine when Groq hits its rate limit.
   if (
     env.geminiApiKey &&
-    !disabledProviders.has('gemini') &&
-    !isProviderCoolingDown('gemini')
+    !disabledProviders.has("gemini") &&
+    !isProviderCoolingDown("gemini")
   ) {
-    list.push('gemini');
+    list.push("gemini");
   }
   if (
     env.deepseekApiKey &&
-    !disabledProviders.has('deepseek') &&
-    !isProviderCoolingDown('deepseek')
+    !disabledProviders.has("deepseek") &&
+    !isProviderCoolingDown("deepseek")
   ) {
-    list.push('deepseek');
+    list.push("deepseek");
   }
   if (
     env.crowllmApiKey &&
-    !disabledProviders.has('crowllm') &&
-    !isProviderCoolingDown('crowllm')
+    !disabledProviders.has("crowllm") &&
+    !isProviderCoolingDown("crowllm")
   ) {
-    list.push('crowllm');
+    list.push("crowllm");
   }
   // A local Ollama server is the last resort: it is slower than the hosted
   // providers but it has no quota at all, so a dub can always finish.
-  if (!disabledProviders.has('ollama') && (await isOllamaRunning())) {
-    list.push('ollama');
+  if (!disabledProviders.has("ollama") && (await isOllamaRunning())) {
+    list.push("ollama");
   }
   return list;
 };
@@ -375,22 +404,31 @@ const callChatCompletion = async (messages, extra = {}) => {
         });
       } catch (error) {
         lastError = error;
-        const message = String(error?.message || '');
+        const message = String(error?.message || "");
         const status = Number(error?.statusCode || 0);
-        console.error('[ai] provider failed:', provider, status, message);
-        if (status === 402 || /insufficient balance|credits remaining/i.test(message)) {
+        console.error("[ai] provider failed:", provider, status, message);
+        if (
+          status === 402 ||
+          /insufficient balance|credits remaining/i.test(message)
+        ) {
           disabledProviders.add(provider);
-          console.warn('[ai] provider disabled for this run:', provider);
+          console.warn("[ai] provider disabled for this run:", provider);
         }
         const retryable =
           status === 429 ||
           status >= 500 ||
-          /over capacity|rate limit|timeout|temporarily unavailable/i.test(message);
+          /over capacity|rate limit|timeout|temporarily unavailable/i.test(
+            message,
+          );
         if (!retryable) break;
         if (attempt === attempts - 1) break;
         // The last attempt of the preferred provider sets the cooldown, so the
         // next call goes straight to a provider that still has quota.
-        if (provider === preferred && attempts > 1 && attempt === attempts - 2) {
+        if (
+          provider === preferred &&
+          attempts > 1 &&
+          attempt === attempts - 2
+        ) {
           coolDownProvider(provider, error);
         }
         await new Promise((resolve) =>
@@ -402,9 +440,8 @@ const callChatCompletion = async (messages, extra = {}) => {
   throw lastError;
 };
 
-
 const trim = (text, limit = 12000) => {
-  if (!text) return '';
+  if (!text) return "";
   if (text.length <= limit) return text;
   // Keep both the start and end so conclusions aren't dropped.
   const head = Math.floor(limit * 0.65);
@@ -413,14 +450,17 @@ const trim = (text, limit = 12000) => {
 };
 
 const parseJson = (content) => {
-  let text = String(content || '').trim();
+  let text = String(content || "").trim();
   // DeepSeek reasoner (and similar) emit a reasoning block before the answer.
   // Strip it so it cannot confuse the JSON extraction.
-  text = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  text = text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').trim();
-  text = text.replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '').trim();
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  text = text.replace(/<thinking>[\s\S]*?<\/thinking>/gi, "").trim();
+  text = text.replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "").trim();
   // Strip markdown fences if present.
-  const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+  const cleaned = text
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/i, "")
+    .trim();
   try {
     return JSON.parse(cleaned);
   } catch {
@@ -437,7 +477,11 @@ const parseJson = (content) => {
   }
 };
 
-export const analyzeTranscript = async ({ transcript, title, originalLanguage = 'en' }) => {
+export const analyzeTranscript = async ({
+  transcript,
+  title,
+  originalLanguage = "en",
+}) => {
   const system = `You are a Senior Technical Curriculum Developer and Video Production Agent for an Arabic technical YouTube channel ("Udemy بالعربي").
 
 Analyze the transcript and return ONLY valid JSON with these fields:
@@ -464,46 +508,67 @@ Strictly enforce:
 
   const content = await callChatCompletion(
     [
-      { role: 'system', content: system },
+      { role: "system", content: system },
       {
-        role: 'user',
-        content: `Title: ${title || 'Untitled video'}\nLanguage: ${originalLanguage}\n\nTranscript:\n${trim(transcript)}`,
+        role: "user",
+        content: `Title: ${title || "Untitled video"}\nLanguage: ${originalLanguage}\n\nTranscript:\n${trim(transcript)}`,
       },
     ],
     {
-        responseFormat: { type: 'json_object' },
-        provider: resolveProvider(),
-        model: env.aiProvider === 'deepseek' ? 'deepseek-chat' : undefined,
-        maxTokens: 2200,
-    }
+      responseFormat: { type: "json_object" },
+      provider: resolveProvider(),
+      model: env.aiProvider === "deepseek" ? "deepseek-chat" : undefined,
+      maxTokens: 2200,
+    },
   );
 
   const parsed = parseJson(content);
   if (!parsed) {
-    throw new Error('AI analysis did not return valid JSON');
+    throw new Error("AI analysis did not return valid JSON");
   }
 
   return {
     summary: stripMarkdown(parsed.summary),
-    titles: Array.isArray(parsed.titles) ? parsed.titles.map((v) => stripMarkdown(v)) : [],
-    descriptions: Array.isArray(parsed.descriptions) ? parsed.descriptions.map((v) => stripMarkdown(v)) : [],
-    tags: Array.isArray(parsed.tags) ? parsed.tags.map((v) => stripMarkdown(v)) : [],
+    titles: Array.isArray(parsed.titles)
+      ? parsed.titles.map((v) => stripMarkdown(v))
+      : [],
+    descriptions: Array.isArray(parsed.descriptions)
+      ? parsed.descriptions.map((v) => stripMarkdown(v))
+      : [],
+    tags: Array.isArray(parsed.tags)
+      ? parsed.tags.map((v) => stripMarkdown(v))
+      : [],
     chapters: Array.isArray(parsed.chapters)
       ? parsed.chapters
-          .map((c) => ({ time: String(c?.time || '00:00'), title: stripMarkdown(c?.title) }))
+          .map((c) => ({
+            time: String(c?.time || "00:00"),
+            title: stripMarkdown(c?.title),
+          }))
           .filter((c) => c.title)
       : [],
-    keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints.map((v) => stripMarkdown(v)) : [],
-    actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.map((v) => stripMarkdown(v)) : [],
-    decisions: Array.isArray(parsed.decisions) ? parsed.decisions.map((v) => stripMarkdown(v)) : [],
-    openQuestions: Array.isArray(parsed.openQuestions) ? parsed.openQuestions.map((v) => stripMarkdown(v)) : [],
-    model: resolveProvider() === 'ollama' ? (env.ollamaModel || env.aiModelQuality) : (env.aiModelQuality || GROQ_MODEL_QUALITY),
+    keyPoints: Array.isArray(parsed.keyPoints)
+      ? parsed.keyPoints.map((v) => stripMarkdown(v))
+      : [],
+    actionItems: Array.isArray(parsed.actionItems)
+      ? parsed.actionItems.map((v) => stripMarkdown(v))
+      : [],
+    decisions: Array.isArray(parsed.decisions)
+      ? parsed.decisions.map((v) => stripMarkdown(v))
+      : [],
+    openQuestions: Array.isArray(parsed.openQuestions)
+      ? parsed.openQuestions.map((v) => stripMarkdown(v))
+      : [],
+    model:
+      resolveProvider() === "ollama"
+        ? env.ollamaModel || env.aiModelQuality
+        : env.aiModelQuality || GROQ_MODEL_QUALITY,
   };
 };
 
 const chunkArray = (items, size) => {
   const chunks = [];
-  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  for (let i = 0; i < items.length; i += size)
+    chunks.push(items.slice(i, i + size));
   return chunks;
 };
 
@@ -542,18 +607,23 @@ const ARABIC_LETTER_PATTERN = /[\u0600-\u06FF]/g;
  */
 export const hasTashkeel = (text) => countMatches(text, TASHKEEL_PATTERN) > 0;
 
-const hasArabicLetters = (text) => countMatches(text, ARABIC_LETTER_PATTERN) > 0;
+const hasArabicLetters = (text) =>
+  countMatches(text, ARABIC_LETTER_PATTERN) > 0;
 
-const countMatches = (text, pattern) => (String(text || '').match(pattern) || []).length;
+const countMatches = (text, pattern) =>
+  (String(text || "").match(pattern) || []).length;
 
 const normalizeForCompare = (text) =>
-  String(text || '')
+  String(text || "")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, '')
-    .replace(/\s+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
     .trim();
 
-const languageBase = (value) => String(value || '').toLowerCase().split(/[-_]/)[0];
+const languageBase = (value) =>
+  String(value || "")
+    .toLowerCase()
+    .split(/[-_]/)[0];
 
 /**
  * True when `text` is genuinely written in the target language.
@@ -565,36 +635,58 @@ const languageBase = (value) => String(value || '').toLowerCase().split(/[-_]/)[
  *   still identical to the source is only accepted when it is a short
  *   technical term rather than a whole sentence.
  */
-const isTechnicalLiteral = (text = '') => {
-  const v = String(text || '').trim();
+const isTechnicalLiteral = (text = "") => {
+  const v = String(text || "").trim();
   if (!v) return false;
   // Commands, shell/code snippets, paths, URLs, filenames, flags, etc. These
   // often cannot/should not be translated into the target script and may be
   // kept as-is by the model (or TTS should read them literally).
   if (/https?:\/\/|www\.|[A-Za-z]:[\\/]|\.{1,2}[\\/]/.test(v)) return true;
   if (/[`|<>$]/.test(v)) return true;
-  if (/(^|\s)(sudo|apt|apt-get|dnf|yum|pacman|brew|pip3?|npm|npx|pnpm|yarn|git|docker|kubectl|chmod|chown|chgrp|cd|ls|cat|echo|grep|sed|awk|curl|wget|ssh|scp|tar|zip|unzip|make|python3?|node|java|bash|sh|zsh|powershell|pwsh|ifconfig|ipconfig|macchanger|netdiscover|nmap|airmon-ng|aircrack-ng|wireshark|tcpdump)\b/i.test(v)) return true;
+  if (
+    /(^|\s)(sudo|apt|apt-get|dnf|yum|pacman|brew|pip3?|npm|npx|pnpm|yarn|git|docker|kubectl|chmod|chown|chgrp|cd|ls|cat|echo|grep|sed|awk|curl|wget|ssh|scp|tar|zip|unzip|make|python3?|node|java|bash|sh|zsh|powershell|pwsh|ifconfig|ipconfig|macchanger|netdiscover|nmap|airmon-ng|aircrack-ng|wireshark|tcpdump)\b/i.test(
+      v,
+    )
+  )
+    return true;
   if (/(^|\s)--?[A-Za-z][\w-]*/.test(v)) return true;
-  if (/\b[\w.-]+\.(?:run|sh|bash|zsh|ps1|bat|cmd|exe|msi|deb|rpm|AppImage|iso|img|tar|gz|zip|7z|py|js|ts|go|rs|c|cpp|h|java|kt|rb|php|pl|sql|conf|cfg|ini|yaml|yml|json|md|txt)\b/i.test(v)) return true;
+  if (
+    /\b[\w.-]+\.(?:run|sh|bash|zsh|ps1|bat|cmd|exe|msi|deb|rpm|AppImage|iso|img|tar|gz|zip|7z|py|js|ts|go|rs|c|cpp|h|java|kt|rb|php|pl|sql|conf|cfg|ini|yaml|yml|json|md|txt)\b/i.test(
+      v,
+    )
+  )
+    return true;
   if (/[\\/][\w.-]+/.test(v)) return true;
   // Mostly symbols/digits/dots/colons (identifiers, IPs, versions) with few letters.
   const letters = (v.match(/[A-Za-z]/g) || []).length;
-  const nonSpace = v.replace(/\s+/g, '').length;
-  if (nonSpace > 0 && letters / nonSpace < 0.45 && /[0-9./:_-]/.test(v)) return true;
+  const nonSpace = v.replace(/\s+/g, "").length;
+  if (nonSpace > 0 && letters / nonSpace < 0.45 && /[0-9./:_-]/.test(v))
+    return true;
   // Spelled-out commands/identifiers (e.g. "macchanger -r eth0", "S E T H 0",
   // interface names) are often kept in Latin script and should not block dubbing.
   const tokens = v.split(/\s+/).filter(Boolean);
   const hasDigit = /\d/.test(v);
   const singleLetterTokens = tokens.filter((t) => /^[A-Za-z]$/.test(t)).length;
-  const shortCodeTokens = tokens.filter((t) => /^[A-Za-z0-9_.:-]{1,4}$/.test(t)).length;
-  if (tokens.length > 0 && (singleLetterTokens >= 2 || (hasDigit && shortCodeTokens >= 2))) return true;
+  const shortCodeTokens = tokens.filter((t) =>
+    /^[A-Za-z0-9_.:-]{1,4}$/.test(t),
+  ).length;
+  if (
+    tokens.length > 0 &&
+    (singleLetterTokens >= 2 || (hasDigit && shortCodeTokens >= 2))
+  )
+    return true;
   const latinOnly = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u.test(v);
   if (latinOnly && hasDigit && tokens.length <= 8) return true;
   return false;
 };
 
-export const isTargetLanguageText = (text, targetLanguage, sourceText = '', sourceLanguage = '') => {
-  const value = String(text || '').trim();
+export const isTargetLanguageText = (
+  text,
+  targetLanguage,
+  sourceText = "",
+  sourceLanguage = "",
+) => {
+  const value = String(text || "").trim();
   if (!value) return false;
 
   const target = languageBase(targetLanguage);
@@ -605,7 +697,7 @@ export const isTargetLanguageText = (text, targetLanguage, sourceText = '', sour
   if (letters === 0) return true; // numbers and symbols only
 
   const scriptPattern = TARGET_SCRIPT_PATTERNS[target];
-  const sourceValue = String(sourceText || '').trim();
+  const sourceValue = String(sourceText || "").trim();
   if (scriptPattern) {
     const targetChars = countMatches(value, scriptPattern);
     const sourceTargetChars = countMatches(sourceValue, scriptPattern);
@@ -619,8 +711,23 @@ export const isTargetLanguageText = (text, targetLanguage, sourceText = '', sour
 
     // Neither side uses the target script. Accept short labels (product names)
     // and technical literals/commands that are legitimately kept as-is.
-    if (sourceValue.split(/\s+/).filter(Boolean).length <= 2) return true;
-    if (isTechnicalLiteral(sourceValue) || isTechnicalLiteral(value)) return true;
+    const wordCount = sourceValue.split(/\s+/).filter(Boolean).length;
+    if (wordCount <= 2) return true;
+    if (isTechnicalLiteral(sourceValue) || isTechnicalLiteral(value))
+      return true;
+    // Product/brand/technical names often stay in English (e.g. "VMware Workstation Player").
+    const looksLikeProperName =
+      /^[\p{Lu}\p{N}][\p{L}\p{N}.\-+&]*/u.test(sourceValue) &&
+      wordCount <= 8 &&
+      sourceValue
+        .split(/\s+/)
+        .filter(Boolean)
+        .every(
+          (w) =>
+            /^[\p{Lu}\p{N}][\p{L}\p{N}.\-+&]*[.]?$/u.test(w) ||
+            /^(and|or|for|to|the|of|in|on|with|by)$/i.test(w),
+        );
+    if (looksLikeProperName) return true;
     return false;
   }
 
@@ -628,8 +735,22 @@ export const isTargetLanguageText = (text, targetLanguage, sourceText = '', sour
   if (normalizeForCompare(value) === normalizeForCompare(sourceValue)) {
     // Unchanged: acceptable for a short technical term or a technical literal
     // (command, path, URL, code) that should remain as-is.
-    if (sourceValue.split(/\s+/).filter(Boolean).length <= 2) return true;
-    if (isTechnicalLiteral(sourceValue) || isTechnicalLiteral(value)) return true;
+    const wordCount = sourceValue.split(/\s+/).filter(Boolean).length;
+    if (wordCount <= 2) return true;
+    if (isTechnicalLiteral(sourceValue) || isTechnicalLiteral(value))
+      return true;
+    const looksLikeProperName =
+      /^[\p{Lu}\p{N}][\p{L}\p{N}.\-+&]*/u.test(sourceValue) &&
+      wordCount <= 8 &&
+      sourceValue
+        .split(/\s+/)
+        .filter(Boolean)
+        .every(
+          (w) =>
+            /^[\p{Lu}\p{N}][\p{L}\p{N}.\-+&]*[.]?$/u.test(w) ||
+            /^(and|or|for|to|the|of|in|on|with|by)$/i.test(w),
+        );
+    if (looksLikeProperName) return true;
     return false;
   }
   return true;
@@ -642,13 +763,23 @@ export const findUntranslatedSegments = ({
   segments,
   targetLanguage,
   sourceSegments = [],
-  sourceLanguage = '',
+  sourceLanguage = "",
 }) => {
   const untranslated = [];
   (segments || []).forEach((segment, index) => {
-    const source = sourceSegments?.[index]?.text || segment?.sourceText || '';
-    if (!isTargetLanguageText(segment?.text, targetLanguage, source, sourceLanguage)) {
-      untranslated.push({ index, text: String(segment?.text || '').slice(0, 120) });
+    const source = sourceSegments?.[index]?.text || segment?.sourceText || "";
+    if (
+      !isTargetLanguageText(
+        segment?.text,
+        targetLanguage,
+        source,
+        sourceLanguage,
+      )
+    ) {
+      untranslated.push({
+        index,
+        text: String(segment?.text || "").slice(0, 120),
+      });
     }
   });
   return untranslated;
@@ -662,62 +793,62 @@ const MAX_TRANSLATION_ATTEMPTS = 5;
 // is the fallback for anything the model leaves as digits in the spoken
 // version.
 const ARABIC_ONES = [
-  'صفر',
-  'واحد',
-  'اثنان',
-  'ثلاثة',
-  'أربعة',
-  'خمسة',
-  'ستة',
-  'سبعة',
-  'ثمانية',
-  'تسعة',
+  "صفر",
+  "واحد",
+  "اثنان",
+  "ثلاثة",
+  "أربعة",
+  "خمسة",
+  "ستة",
+  "سبعة",
+  "ثمانية",
+  "تسعة",
 ];
 
 const ARABIC_TEENS = [
-  'عشرة',
-  'أحد عشر',
-  'اثنا عشر',
-  'ثلاثة عشر',
-  'أربعة عشر',
-  'خمسة عشر',
-  'ستة عشر',
-  'سبعة عشر',
-  'ثمانية عشر',
-  'تسعة عشر',
+  "عشرة",
+  "أحد عشر",
+  "اثنا عشر",
+  "ثلاثة عشر",
+  "أربعة عشر",
+  "خمسة عشر",
+  "ستة عشر",
+  "سبعة عشر",
+  "ثمانية عشر",
+  "تسعة عشر",
 ];
 
 const ARABIC_TENS = [
-  '',
-  '',
-  'عشرون',
-  'ثلاثون',
-  'أربعون',
-  'خمسون',
-  'ستون',
-  'سبعون',
-  'ثمانون',
-  'تسعون',
+  "",
+  "",
+  "عشرون",
+  "ثلاثون",
+  "أربعون",
+  "خمسون",
+  "ستون",
+  "سبعون",
+  "ثمانون",
+  "تسعون",
 ];
 
 const ARABIC_HUNDREDS = [
-  '',
-  'مائة',
-  'مائتان',
-  'ثلاثمائة',
-  'أربعمائة',
-  'خمسمائة',
-  'ستمائة',
-  'سبعمائة',
-  'ثمانمائة',
-  'تسعمائة',
+  "",
+  "مائة",
+  "مائتان",
+  "ثلاثمائة",
+  "أربعمائة",
+  "خمسمائة",
+  "ستمائة",
+  "سبعمائة",
+  "ثمانمائة",
+  "تسعمائة",
 ];
 
 export const spellArabicNumber = (value) => {
-  const cleaned = String(value ?? '').replace(/[^\d.]/g, '');
+  const cleaned = String(value ?? "").replace(/[^\d.]/g, "");
   const parsed = Number.parseFloat(cleaned);
   const n = Math.floor(Math.abs(Number.isFinite(parsed) ? parsed : 0));
-  if (!Number.isFinite(n)) return '';
+  if (!Number.isFinite(n)) return "";
   if (n === 0) return ARABIC_ONES[0];
   if (n < 10) return ARABIC_ONES[n];
   if (n < 20) return ARABIC_TEENS[n - 10];
@@ -740,9 +871,9 @@ export const spellArabicNumber = (value) => {
     const rest = n % 1000;
     const head =
       thousands === 1
-        ? 'ألف'
+        ? "ألف"
         : thousands === 2
-          ? 'ألفان'
+          ? "ألفان"
           : `${ARABIC_ONES[thousands]} آلاف`;
     return rest === 0 ? head : `${head} و${spellArabicNumber(rest)}`;
   }
@@ -755,21 +886,21 @@ export const spellArabicNumber = (value) => {
  * Digits that belong to a Latin identifier (ISO9000, Node18) are left alone.
  */
 export const spellOutNumbersInArabic = (text) =>
-  String(text || '').replace(
+  String(text || "").replace(
     // A hyphen right after the number glues two words together ("64-bit"); it
     // is consumed so the voice says the number and the unit separately.
     /(?<![\p{L}\d])\d+(?:[.,]\d+)*(?:[-\u2011])?/gu,
     (match) => {
       const hadHyphen = /[-\u2011]$/.test(match);
-      const cleaned = match.replace(/[-\u2011]$/, '');
+      const cleaned = match.replace(/[-\u2011]$/, "");
       const [intPart, ...decParts] = cleaned.split(/[.,]/);
       const head = spellArabicNumber(intPart);
       const words = decParts.length
         ? `${head} فاصلة ${decParts
-            .join('')
-            .split('')
+            .join("")
+            .split("")
             .map((d) => ARABIC_ONES[Number(d)])
-            .join(' ')}`
+            .join(" ")}`
         : head;
       // The hyphen is replaced by a space so the voice says the number and
       // the unit as two words.
@@ -780,7 +911,7 @@ export const spellOutNumbersInArabic = (text) =>
 const toPair = (segment) => ({
   start: Number(segment?.start) || 0,
   end: Number(segment?.end) || 0,
-  text: String(segment?.text || '').trim(),
+  text: String(segment?.text || "").trim(),
 });
 
 export const callQualityChat = async (messages, extra = {}) => {
@@ -788,68 +919,82 @@ export const callQualityChat = async (messages, extra = {}) => {
   // The bulk translation runs on the fast model: it is far cheaper per batch,
   // which keeps the whole transcript inside the rate limit budget.
   const model =
-    provider === 'ollama'
+    provider === "ollama"
       ? env.ollamaModel
-      : provider === 'gemini'
-        ? String(env.aiModelQuality || '').toLowerCase().includes('gemini')
+      : provider === "gemini"
+        ? String(env.aiModelQuality || "")
+            .toLowerCase()
+            .includes("gemini")
           ? env.aiModelQuality
-          : 'gemini-3.5-flash-lite'
-        : provider === 'deepseek'
-          ? String(env.aiModelQuality || '').toLowerCase().includes('deepseek')
+          : "gemini-3.5-flash-lite"
+        : provider === "deepseek"
+          ? String(env.aiModelQuality || "")
+              .toLowerCase()
+              .includes("deepseek")
             ? env.aiModelQuality
-            : 'deepseek-chat'
-          : provider === 'crowllm'
+            : "deepseek-chat"
+          : provider === "crowllm"
             ? extra.fast
-              ? env.crowllmModel || 'gpt-4o-mini:free'
-              : env.crowllmModel || 'qwen-3.6-plus:free'
+              ? env.crowllmModel || "gpt-4o-mini:free"
+              : env.crowllmModel || "qwen-3.6-plus:free"
             : extra.fast
               ? env.aiModelFast || GROQ_MODEL_FAST
               : env.aiModelQuality || GROQ_MODEL_QUALITY;
   return callChatCompletion(messages, { ...extra, model });
 };
 
-const buildTranslationMessages = ({ batch, targetLanguage, highQuality, context = [] }) => {
+const buildTranslationMessages = ({
+  batch,
+  targetLanguage,
+  highQuality,
+  context = [],
+}) => {
   const system =
-    'You are a professional subtitle translator and dubbing script translator. Translate each segment text to the requested target language. ' +
-    'IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths, code identifiers, or any term/service/concept the viewer must know in English. Keep them exactly as written in clear English/Latin script in BOTH the written translation and the spoken meaning (for example Firewall, Port, Ports, Protocol, Packet, Server, Client, Router, Switch, DNS, IP, TCP, UDP, HTTP, HTTPS, OpenVPN, VPNBook, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub). Do NOT translate them to Arabic/local equivalents (do not write جدار ناري, منافذ, خادم, عميل etc. when the English term is the technical term). ' +
-    'TECHNICAL TERMS MUST BE COPIED CHARACTER FOR CHARACTER from the source: same letters, same order, same casing, no missing or extra letter, no merged or split words. Linux commands and flags must remain correct commands (cd means change directory, ls, pwd, whoami, sudo, killall, apt, etc.). ' +
-    'Remove meaningless filler words and hesitations from the translated output (for example yeah, yep, um, uh, oh, okay, good to go) unless they carry essential meaning; do not add filler words. ' +
+    "You are a professional subtitle translator and dubbing script translator. Translate each segment text to the requested target language. " +
+    "IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths, code identifiers, or any term/service/concept the viewer must know in English. Keep them exactly as written in clear English/Latin script in BOTH the written translation and the spoken meaning (for example Firewall, Port, Ports, Protocol, Packet, Server, Client, Router, Switch, DNS, IP, TCP, UDP, HTTP, HTTPS, OpenVPN, VPNBook, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub). Do NOT translate them to Arabic/local equivalents (do not write جدار ناري, منافذ, خادم, عميل etc. when the English term is the technical term). " +
+    "TECHNICAL TERMS MUST BE COPIED CHARACTER FOR CHARACTER from the source: same letters, same order, same casing, no missing or extra letter, no merged or split words. Linux commands and flags must remain correct commands (cd means change directory, ls, pwd, whoami, sudo, killall, apt, etc.). " +
+    "Remove meaningless filler words and hesitations from the translated output (for example yeah, yep, um, uh, oh, okay, good to go) unless they carry essential meaning; do not add filler words. " +
     'GRAMMAR AND MEANING: use correct tense, mood, gender, number, person and pronoun agreement in the target language, matching the source intent and timing/context (e.g. install/instalar/instalación in the correct form). Translate process-control phrases accurately (e.g. "kill the process/terminal operation" means stop/terminate it), while keeping command names unchanged. ' +
-    'Keep the meaning faithful and the phrasing natural and clear for dubbing; preserve timing suitability and avoid unnecessary wordiness. Each translated segment must be clear and pronounceable. ' +
-    (String(targetLanguage).toLowerCase().startsWith('ar')
-      ? 'For Arabic, always use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics for correct pronunciation. Keep the phrasing natural and suitable for spoken dubbing while maintaining proper Arabic grammar. '
-      : '') +
+    "Keep the meaning faithful and the phrasing natural and clear for dubbing; preserve timing suitability and avoid unnecessary wordiness. Each translated segment must be clear and pronounceable. " +
+    (String(targetLanguage).toLowerCase().startsWith("ar")
+      ? "For Arabic, always use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics for correct pronunciation. Keep the phrasing natural and suitable for spoken dubbing while maintaining proper Arabic grammar. "
+      : "") +
     (highQuality
-      ? 'Produce a HIGH-QUALITY translation: accurate meaning, natural phrasing, correct grammar, consistent terminology, and faithful tone. Avoid literal word-by-word translation; adapt idioms naturally. '
-      : '') +
+      ? "Produce a HIGH-QUALITY translation: accurate meaning, natural phrasing, correct grammar, consistent terminology, and faithful tone. Avoid literal word-by-word translation; adapt idioms naturally. "
+      : "") +
     'Return ONLY valid JSON: {"segments":["translated text 1","translated text 2"]}. ' +
-    'Return exactly ' +
+    "Return exactly " +
     batch.length +
-    ' strings, in the same order as the input segments, and translate naturally.';
+    " strings, in the same order as the input segments, and translate naturally.";
 
-  const userLines = [`Target language: ${targetLanguage}`, '', 'Segments (original English):', JSON.stringify(batch)];
+  const userLines = [
+    `Target language: ${targetLanguage}`,
+    "",
+    "Segments (original English):",
+    JSON.stringify(batch),
+  ];
 
   if (context.length && context.some((c) => c)) {
-    userLines.push('', 'Previous low-scoring attempts to improve upon:');
+    userLines.push("", "Previous low-scoring attempts to improve upon:");
     userLines.push(
       JSON.stringify(
         batch.map((s, index) => ({
           original: s.text,
-          previous: context[index]?.previous || '',
+          previous: context[index]?.previous || "",
           previousScore: context[index]?.score ?? null,
-          issues: context[index]?.reason || '',
+          issues: context[index]?.reason || "",
           suggestions: context[index]?.suggestions || [],
         })),
       ),
     );
     userLines.push(
-      'Use the feedback/issues above to fix mistakes. Keep any genuinely good phrases, but improve accuracy and naturalness until the translation would score at least 8/10.',
+      "Use the feedback/issues above to fix mistakes. Keep any genuinely good phrases, but improve accuracy and naturalness until the translation would score at least 8/10.",
     );
   }
 
   return [
-    { role: 'system', content: system },
-    { role: 'user', content: userLines.join('\n') },
+    { role: "system", content: system },
+    { role: "user", content: userLines.join("\n") },
   ];
 };
 
@@ -867,7 +1012,11 @@ const buildTranslationMessages = ({ batch, targetLanguage, highQuality, context 
  * keep these terms readable. Only segments that contain technical names/numbers
  * are sent, keeping this pass cheap.
  */
-const generateSpokenVersions = async ({ segments, targetLanguage, strict = false }) => {
+const generateSpokenVersions = async ({
+  segments,
+  targetLanguage,
+  strict = false,
+}) => {
   const input = (segments || [])
     .map((segment, position) => ({
       // The caller passes the index it knows the segment by; fall back to the
@@ -875,8 +1024,8 @@ const generateSpokenVersions = async ({ segments, targetLanguage, strict = false
       index: Number.isInteger(segment?.index) ? segment.index : position,
       start: Number(segment?.start) || 0,
       end: Number(segment?.end) || 0,
-      text: String(segment?.text || '').trim(),
-      sourceText: String(segment?.sourceText || segment?.original || '').trim(),
+      text: String(segment?.text || "").trim(),
+      sourceText: String(segment?.sourceText || segment?.original || "").trim(),
     }))
     .filter((segment) => segment.text);
 
@@ -891,94 +1040,102 @@ const generateSpokenVersions = async ({ segments, targetLanguage, strict = false
 
   const languageName =
     {
-      ar: 'Arabic',
-      es: 'Spanish',
-      fr: 'French',
-      de: 'German',
-      it: 'Italian',
-      pt: 'Portuguese',
-      ru: 'Russian',
-      hi: 'Hindi',
-      zh: 'Chinese',
-      ja: 'Japanese',
-      ko: 'Korean',
-      tr: 'Turkish',
-      nl: 'Dutch',
-      pl: 'Polish',
-      en: 'English',
+      ar: "Arabic",
+      es: "Spanish",
+      fr: "French",
+      de: "German",
+      it: "Italian",
+      pt: "Portuguese",
+      ru: "Russian",
+      hi: "Hindi",
+      zh: "Chinese",
+      ja: "Japanese",
+      ko: "Korean",
+      tr: "Turkish",
+      nl: "Dutch",
+      pl: "Polish",
+      en: "English",
     }[target] || targetLanguage;
 
-  const numberExamples = {
-    ar: '"64" becomes "أربعة وستون", "23.1" becomes "ثلاثة وعشرون فاصلة واحد"',
-    es: '"64" becomes "sesenta y cuatro", "23.1" becomes "veintitrés coma uno"',
-    fr: '"64" becomes "soixante-quatre", "23.1" becomes "vingt-trois virgule un"',
-    de: '"64" becomes "vierundsechzig", "23.1" becomes "dreiundzwanzig Komma eins"',
-    it: '"64" becomes "sessantaquattro", "23.1" becomes "ventitré virgola uno"',
-    pt: '"64" becomes "sessenta e quatro", "23.1" becomes "vinte e três vírgula um"',
-    ru: '"64" becomes "шестьдесят четыре", "23.1" becomes "двадцать три запятая один"',
-    tr: '"64" becomes "altmış dört", "23.1" becomes "yirmi üç virgül bir"',
-    nl: '"64" becomes "vierenzestig", "23.1" becomes "drieëntwintig komma een"',
-    pl: '"64" becomes "sześćdziesiąt cztery", "23.1" becomes "dwadzieścia trzy przecinek jeden"',
-    en: '"64" becomes "sixty-four", "23.1" becomes "twenty-three point one"',
-  }[target] || '"64" and "23.1" written as words';
+  const numberExamples =
+    {
+      ar: '"64" becomes "أربعة وستون", "23.1" becomes "ثلاثة وعشرون فاصلة واحد"',
+      es: '"64" becomes "sesenta y cuatro", "23.1" becomes "veintitrés coma uno"',
+      fr: '"64" becomes "soixante-quatre", "23.1" becomes "vingt-trois virgule un"',
+      de: '"64" becomes "vierundsechzig", "23.1" becomes "dreiundzwanzig Komma eins"',
+      it: '"64" becomes "sessantaquattro", "23.1" becomes "ventitré virgola uno"',
+      pt: '"64" becomes "sessenta e quatro", "23.1" becomes "vinte e três vírgula um"',
+      ru: '"64" becomes "шестьдесят четыре", "23.1" becomes "двадцать три запятая один"',
+      tr: '"64" becomes "altmış dört", "23.1" becomes "yirmi üç virgül bir"',
+      nl: '"64" becomes "vierenzestig", "23.1" becomes "drieëntwintig komma een"',
+      pl: '"64" becomes "sześćdziesiąt cztery", "23.1" becomes "dwadzieścia trzy przecinek jeden"',
+      en: '"64" becomes "sixty-four", "23.1" becomes "twenty-three point one"',
+    }[target] || '"64" and "23.1" written as words';
 
   const numberRule = usesLatinScript
-    ? 'Keep every number EXACTLY as it appears in the input, do not convert it and do not change its value: the ' +
+    ? "Keep every number EXACTLY as it appears in the input, do not convert it and do not change its value: the " +
       languageName +
-      ' voice reads the digits the way a native speaker says them. '
-    : 'Write every number clearly for a ' +
+      " voice reads the digits the way a native speaker says them. "
+    : "Write every number clearly for a " +
       languageName +
-      ' speaker (' +
+      " speaker (" +
       numberExamples +
-      ') when helpful for pronunciation, without changing its value. ';
+      ") when helpful for pronunciation, without changing its value. ";
 
   const termRule =
-    'Keep every technical name, product name, tool name, command, file/path, acronym and code identifier EXACTLY as written in English/Latin script (for example OpenVPN, sudo, UDP, Kali Linux, apt, /etc/hosts, WhatWeb, ifconfig, netmask). ' +
-    'Do not transliterate these terms into ' +
+    "Keep every technical name, product name, tool name, command, file/path, acronym and code identifier EXACTLY as written in English/Latin script (for example OpenVPN, sudo, UDP, Kali Linux, apt, /etc/hosts, WhatWeb, ifconfig, netmask). " +
+    "Do not transliterate these terms into " +
     languageName +
-    ' script and do not replace them with paraphrases. Keep them as separate clear tokens with spaces around them so the TTS voice can pronounce them clearly in English. Use the original English source as the authority for the exact term spelling. ';
+    " script and do not replace them with paraphrases. Keep them as separate clear tokens with spaces around them so the TTS voice can pronounce them clearly in English. Use the original English source as the authority for the exact term spelling. ";
 
   const system =
-    'You prepare ' +
+    "You prepare " +
     languageName +
-    ' subtitles for narration. For each ' +
+    " subtitles for narration. For each " +
     languageName +
-    ' sentence given to you, return the SAME sentence rewritten for SPEAKING ALOUD in ' +
+    " sentence given to you, return the SAME sentence rewritten for SPEAKING ALOUD in " +
     languageName +
-    '. ' +
+    ". " +
     termRule +
     numberRule +
-    'Keep the meaning and the tone identical, and use natural, professional ' +
+    "Keep the meaning and the tone identical, and use natural, professional " +
     languageName +
-    ' with correct grammar and correct number agreement. ' +
+    " with correct grammar and correct number agreement. " +
     'Return ONLY valid JSON: {"segments":["spoken sentence 1","spoken sentence 2"]}. ' +
-    'Return exactly ' +
+    "Return exactly " +
     input.length +
-    ' strings, in the same order as the input sentences.';
+    " strings, in the same order as the input sentences.";
 
   const batches = chunkArray(input, 10);
   for (const batch of batches) {
-    let content = '';
+    let content = "";
     try {
       content = await callQualityChat(
         [
-          { role: 'system', content: system },
+          { role: "system", content: system },
           {
-            role: 'user',
+            role: "user",
             content:
               `Target language: ${targetLanguage}\n\nSentences (use "source" as reference for exact technical terms/names):\n` +
-              JSON.stringify(batch.map((s) => ({ start: s.start, end: s.end, text: s.text, source: s.sourceText || undefined }))),
+              JSON.stringify(
+                batch.map((s) => ({
+                  start: s.start,
+                  end: s.end,
+                  text: s.text,
+                  source: s.sourceText || undefined,
+                })),
+              ),
           },
         ],
         {
           fast: true,
           temperature: 0.1,
           maxTokens: 5000,
-          responseFormat: { type: 'json_object' },
+          responseFormat: { type: "json_object" },
         },
       );
     } catch (error) {
-      console.error('[generateSpokenVersions] chat error:', error?.message);
+      console.error("[generateSpokenVersions] chat error:", error?.message);
       continue;
     }
 
@@ -986,17 +1143,17 @@ const generateSpokenVersions = async ({ segments, targetLanguage, strict = false
     const list = parsed?.segments;
     if (!Array.isArray(list) || list.length !== batch.length) {
       console.warn(
-        '[generateSpokenVersions] rejected batch: expected',
+        "[generateSpokenVersions] rejected batch: expected",
         batch.length,
-        'got',
-        list?.length ?? 'none',
+        "got",
+        list?.length ?? "none",
       );
       continue;
     }
 
     batch.forEach((segment, i) => {
       const value = String(
-        typeof list[i] === 'string' ? list[i] : list[i]?.text ?? '',
+        typeof list[i] === "string" ? list[i] : (list[i]?.text ?? ""),
       ).trim();
       if (value) spoken.set(segment.index, value);
     });
@@ -1013,15 +1170,32 @@ const refineSpokenForVoice = async ({ segments, targetLanguage }) => {
   const input = (segments || [])
     .map((segment, position) => ({
       index: Number.isInteger(segment?.index) ? segment.index : position,
-      text: String(segment?.spokenText || segment?.text || '').trim(),
-      original: String(segment?.sourceText || segment?.original || '').trim(),
+      text: String(segment?.spokenText || segment?.text || "").trim(),
+      original: String(segment?.sourceText || segment?.original || "").trim(),
     }))
     .filter((s) => s.text);
   const out = new Map();
   if (!input.length) return out;
 
   const target = languageBase(targetLanguage);
-  const languageName = { ar: 'Arabic', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', pt: 'Portuguese', ru: 'Russian', hi: 'Hindi', zh: 'Chinese', ja: 'Japanese', ko: 'Korean', tr: 'Turkish', nl: 'Dutch', pl: 'Polish', en: 'English' }[target] || targetLanguage;
+  const languageName =
+    {
+      ar: "Arabic",
+      es: "Spanish",
+      fr: "French",
+      de: "German",
+      it: "Italian",
+      pt: "Portuguese",
+      ru: "Russian",
+      hi: "Hindi",
+      zh: "Chinese",
+      ja: "Japanese",
+      ko: "Korean",
+      tr: "Turkish",
+      nl: "Dutch",
+      pl: "Polish",
+      en: "English",
+    }[target] || targetLanguage;
   const system =
     `You are a voice/dubbing script editor for ${languageName}. ` +
     `Given each sentence and its original meaning, rewrite it as ONE clear, natural spoken sentence for TTS in ${languageName} ` +
@@ -1035,16 +1209,30 @@ const refineSpokenForVoice = async ({ segments, targetLanguage }) => {
     try {
       const content = await callQualityChat(
         [
-          { role: 'system', content: system },
-          { role: 'user', content: `Target: ${targetLanguage}\n` + JSON.stringify(batch.map(b => ({ original: b.original, text: b.text }))) },
+          { role: "system", content: system },
+          {
+            role: "user",
+            content:
+              `Target: ${targetLanguage}\n` +
+              JSON.stringify(
+                batch.map((b) => ({ original: b.original, text: b.text })),
+              ),
+          },
         ],
-        { fast: true, temperature: 0.15, maxTokens: 4000, responseFormat: { type: 'json_object' } },
+        {
+          fast: true,
+          temperature: 0.15,
+          maxTokens: 4000,
+          responseFormat: { type: "json_object" },
+        },
       );
       const parsed = parseJson(content);
       const list = parsed?.segments;
       if (Array.isArray(list) && list.length === batch.length) {
         batch.forEach((seg, i) => {
-          const raw = String(typeof list[i] === 'string' ? list[i] : list[i]?.text || '').trim();
+          const raw = String(
+            typeof list[i] === "string" ? list[i] : list[i]?.text || "",
+          ).trim();
           if (!raw) return;
           // The refinement pass can rewrite a technical term, so the glossary
           // is applied once more to keep the pronunciation exact.
@@ -1054,40 +1242,53 @@ const refineSpokenForVoice = async ({ segments, targetLanguage }) => {
             sourceText: seg.original,
             targetLanguage,
           });
-          const v = String(repaired.spokenText || raw).replace(/\s+/g, ' ').trim();
+          const v = String(repaired.spokenText || raw)
+            .replace(/\s+/g, " ")
+            .trim();
           if (v) out.set(seg.index, v);
         });
       }
     } catch (e) {
-      console.error('[refineSpokenForVoice] error:', e?.message);
+      console.error("[refineSpokenForVoice] error:", e?.message);
     }
   }
   return out;
 };
 
-const translateBatchOnce = async ({ batch, targetLanguage, highQuality, context = [], provider = null }) => {
-  const messages = buildTranslationMessages({ batch, targetLanguage, highQuality, context });
+const translateBatchOnce = async ({
+  batch,
+  targetLanguage,
+  highQuality,
+  context = [],
+  provider = null,
+}) => {
+  const messages = buildTranslationMessages({
+    batch,
+    targetLanguage,
+    highQuality,
+    context,
+  });
   const maxAttempts = 3;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    let content = '';
+    let content = "";
     try {
       content = highQuality
         ? await callQualityChat(messages, {
             temperature: attempt === 0 ? 0.15 : 0.05,
             maxTokens: 8000,
-            responseFormat: { type: 'json_object' },
+            responseFormat: { type: "json_object" },
             provider,
           })
         : await callQualityChat(messages, {
             fast: true,
             temperature: attempt === 0 ? 0.1 : 0.05,
             maxTokens: 8000,
-            responseFormat: { type: 'json_object' },
+            responseFormat: { type: "json_object" },
             provider,
           });
     } catch (e) {
-      console.error('[translateSegmentsOnce] chat error:', e?.message);
+      console.error("[translateSegmentsOnce] chat error:", e?.message);
       if (attempt === maxAttempts - 1) return null;
       continue;
     }
@@ -1096,10 +1297,10 @@ const translateBatchOnce = async ({ batch, targetLanguage, highQuality, context 
     const rawSegments = parsed?.segments;
     if (!Array.isArray(rawSegments) || rawSegments.length !== batch.length) {
       console.warn(
-        '[translateSegmentsOnce] batch rejected: expected',
+        "[translateSegmentsOnce] batch rejected: expected",
         batch.length,
-        'segments, got',
-        rawSegments?.length ?? 'none',
+        "segments, got",
+        rawSegments?.length ?? "none",
         `(attempt ${attempt + 1}/${maxAttempts})`,
       );
       if (attempt === maxAttempts - 1) return null;
@@ -1111,7 +1312,7 @@ const translateBatchOnce = async ({ batch, targetLanguage, highQuality, context 
       start: batch[index].start,
       end: batch[index].end,
       text: stripMarkdown(
-        typeof seg === 'string' ? seg : String(seg?.t ?? seg?.text ?? ''),
+        typeof seg === "string" ? seg : String(seg?.t ?? seg?.text ?? ""),
       ),
     }));
 
@@ -1128,13 +1329,14 @@ const translateBatchOnce = async ({ batch, targetLanguage, highQuality, context 
 
     const wrongLanguage = translated.find(
       (seg, index) =>
-        !seg.text || !isTargetLanguageText(seg.text, targetLanguage, batch[index].text),
+        !seg.text ||
+        !isTargetLanguageText(seg.text, targetLanguage, batch[index].text),
     );
     if (wrongLanguage) {
       console.warn(
-        '[translateSegmentsOnce] batch rejected: segment',
-        wrongLanguage.text?.slice(0, 60) || '(empty)',
-        'is not in the target language',
+        "[translateSegmentsOnce] batch rejected: segment",
+        wrongLanguage.text?.slice(0, 60) || "(empty)",
+        "is not in the target language",
         `(attempt ${attempt + 1}/${maxAttempts})`,
       );
       if (attempt === maxAttempts - 1) return null;
@@ -1151,15 +1353,29 @@ const translateBatchOnce = async ({ batch, targetLanguage, highQuality, context 
  * Translates a batch, halving it whenever a batch fails so that one bad
  * batch cannot poison the whole transcript.
  */
-const translateBatchResilient = async ({ batch, targetLanguage, highQuality, context = [], provider = null }) => {
-  const translated = await translateBatchOnce({ batch, targetLanguage, highQuality, context, provider });
+const translateBatchResilient = async ({
+  batch,
+  targetLanguage,
+  highQuality,
+  context = [],
+  provider = null,
+}) => {
+  const translated = await translateBatchOnce({
+    batch,
+    targetLanguage,
+    highQuality,
+    context,
+    provider,
+  });
   if (translated) return translated;
 
   if (batch.length === 1) {
-    const sourceText = String(batch[0].text || '').trim();
+    const sourceText = String(batch[0].text || "").trim();
     const target = languageBase(targetLanguage);
     const scriptPattern = TARGET_SCRIPT_PATTERNS[target];
-    const targetCharsInSource = scriptPattern ? countMatches(sourceText, scriptPattern) : 0;
+    const targetCharsInSource = scriptPattern
+      ? countMatches(sourceText, scriptPattern)
+      : 0;
 
     // Last-chance: a very explicit single-sentence translation prompt. This
     // recovers segments where the batch-format response was malformed/empty.
@@ -1169,55 +1385,65 @@ const translateBatchResilient = async ({ batch, targetLanguage, highQuality, con
           const simple = await callQualityChat(
             [
               {
-                role: 'system',
+                role: "system",
                 content:
                   `Translate the user's sentence into ${targetLanguage}. Return ONLY valid JSON: {"text":"..."} . ` +
-                  'Keep technical terms, product names, commands, file paths, code identifiers, and any term the viewer must know in English in English/Latin script (e.g. Firewall, Port, DNS, IP, TCP, UDP). Do not translate them to local-language equivalents. ' +
-                  (target.startsWith('ar')
-                    ? 'For Arabic, use clear, grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics. '
-                    : '') +
-                  'Do not return empty text. Do not return the source unchanged unless it is already in the target language.',
+                  "Keep technical terms, product names, commands, file paths, code identifiers, and any term the viewer must know in English in English/Latin script (e.g. Firewall, Port, DNS, IP, TCP, UDP). Do not translate them to local-language equivalents. " +
+                  (target.startsWith("ar")
+                    ? "For Arabic, use clear, grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics. "
+                    : "") +
+                  "Do not return empty text. Do not return the source unchanged unless it is already in the target language.",
               },
-              { role: 'user', content: sourceText },
+              { role: "user", content: sourceText },
             ],
             {
               highQuality: true,
               temperature: attempt === 0 ? 0.2 : 0.05,
               maxTokens: 1200,
-              responseFormat: { type: 'json_object' },
+              responseFormat: { type: "json_object" },
               provider,
             },
           );
           const parsed = parseJson(simple);
-          const candidate = stripMarkdown(String(parsed?.text ?? parsed?.translation ?? parsed?.translated ?? '')).trim();
+          const candidate = stripMarkdown(
+            String(
+              parsed?.text ?? parsed?.translation ?? parsed?.translated ?? "",
+            ),
+          ).trim();
           if (candidate) {
             const repaired = repairTechnicalTerms({
               text: candidate,
               sourceText,
               targetLanguage,
             }).text;
-            if (repaired && isTargetLanguageText(repaired, targetLanguage, sourceText)) {
-              return [{ start: batch[0].start, end: batch[0].end, text: repaired }];
+            if (
+              repaired &&
+              isTargetLanguageText(repaired, targetLanguage, sourceText)
+            ) {
+              return [
+                { start: batch[0].start, end: batch[0].end, text: repaired },
+              ];
             }
             console.warn(
-              '[translateSegmentsOnce] single-segment retry rejected:',
-              repaired?.slice(0, 60) || '(empty)',
+              "[translateSegmentsOnce] single-segment retry rejected:",
+              repaired?.slice(0, 60) || "(empty)",
               `(attempt ${attempt + 1}/2)`,
             );
           }
         } catch (e) {
-          console.warn('[translateSegmentsOnce] single-segment retry error:', e?.message);
+          console.warn(
+            "[translateSegmentsOnce] single-segment retry error:",
+            e?.message,
+          );
         }
       }
     }
 
     const looksTechnicalOrUntranslatable =
-      !sourceText ||
-      targetCharsInSource > 0 ||
-      isTechnicalLiteral(sourceText);
+      !sourceText || targetCharsInSource > 0 || isTechnicalLiteral(sourceText);
     if (looksTechnicalOrUntranslatable) {
       console.warn(
-        '[translateSegmentsOnce] using source text for untranslatable segment:',
+        "[translateSegmentsOnce] using source text for untranslatable segment:",
         sourceText.slice(0, 80),
       );
       return [
@@ -1231,7 +1457,7 @@ const translateBatchResilient = async ({ batch, targetLanguage, highQuality, con
     const err = new Error(
       `Could not translate a segment into ${targetLanguage}: "${sourceText.slice(0, 80)}"`,
     );
-    err.code = 'TRANSLATION_FAILED';
+    err.code = "TRANSLATION_FAILED";
     err.statusCode = 502;
     throw err;
   }
@@ -1285,7 +1511,7 @@ const translateSegmentsOnce = async ({
       })),
     );
 
-    if (typeof onProgress === 'function') {
+    if (typeof onProgress === "function") {
       try {
         onProgress((batchIndex + 1) / batches.length);
       } catch {
@@ -1297,12 +1523,15 @@ const translateSegmentsOnce = async ({
   return output;
 };
 
-export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => {
+export const evaluateTranslationSegments = async ({
+  pairs,
+  targetLanguage,
+}) => {
   const input = (pairs || [])
     .map((p, index) => ({
       index,
-      original: String(p?.original || '').trim(),
-      translated: String(p?.translated || '').trim(),
+      original: String(p?.original || "").trim(),
+      translated: String(p?.translated || "").trim(),
     }))
     .filter((p) => p.original);
 
@@ -1311,7 +1540,7 @@ export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => 
   const results = new Array(input.length).fill(null).map((_, i) => ({
     index: i,
     score: null,
-    reason: '',
+    reason: "",
     suggestions: [],
   }));
 
@@ -1323,31 +1552,37 @@ export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => 
       const content = await callQualityChat(
         [
           {
-            role: 'system',
+            role: "system",
             content:
-              'You are a strict bilingual translation quality evaluator and editor. ' +
-              'Compare each ORIGINAL (English) sentence with its TRANSLATED sentence. ' +
-              'Score from 0 to 10 (decimals allowed) for: meaning accuracy, completeness, grammar, naturalness, clarity, and preservation of intent. ' +
-              'Penalise heavily (maximum 5) when a technical term, product name, command or code identifier is misspelled, shortened, merged with another word or missing its first/last letter. ' +
-              'Penalise heavily when technical terms that must remain in English are translated into the local language unnecessarily. ' +
-              'Also penalise wrong grammatical gender, number or pronoun agreement. ' +
-              'A score of 9.5 or higher means the translation is clear, understandable, and acceptable for dubbing. ' +
-              'If you notice English words that were left untranslated, suggest an equivalent phrase in the TARGET LANGUAGE based on the whole sentence context (not word-by-word), except technical terms that must stay in English. ' +
+              "You are a strict bilingual translation quality evaluator and editor. " +
+              "Compare each ORIGINAL (English) sentence with its TRANSLATED sentence. " +
+              "Score from 0 to 10 (decimals allowed) for: meaning accuracy, completeness, grammar, naturalness, clarity, and preservation of intent. " +
+              "Penalise heavily (maximum 5) when a technical term, product name, command or code identifier is misspelled, shortened, merged with another word or missing its first/last letter. " +
+              "Penalise heavily when technical terms that must remain in English are translated into the local language unnecessarily. " +
+              "Also penalise wrong grammatical gender, number or pronoun agreement. " +
+              "A score of 9.5 or higher means the translation is clear, understandable, and acceptable for dubbing. " +
+              "If you notice English words that were left untranslated, suggest an equivalent phrase in the TARGET LANGUAGE based on the whole sentence context (not word-by-word), except technical terms that must stay in English. " +
               'Return ONLY valid JSON: {"results":[{"i":number,"s":number,"r":string,"w":[{"e":string,"x":string}]}]}. ' +
               'One result per input item, same order as given. Keep "r" under 12 words and only include "w" suggestions when the score is below 9.5.',
           },
           {
-            role: 'user',
+            role: "user",
             content:
               `Target language: ${targetLanguage}\n\nPairs:\n` +
-              JSON.stringify(batch.map(({ original, translated }, i) => ({ n: i, original, translated }))),
+              JSON.stringify(
+                batch.map(({ original, translated }, i) => ({
+                  n: i,
+                  original,
+                  translated,
+                })),
+              ),
           },
         ],
         {
           fast: false,
           temperature: 0.0,
           maxTokens: 2200,
-          responseFormat: { type: 'json_object' },
+          responseFormat: { type: "json_object" },
         },
       );
       parsed = parseJson(content);
@@ -1355,23 +1590,29 @@ export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => 
       parsed = null;
     }
 
-    if (parsed && Array.isArray(parsed.results) && parsed.results.length === batch.length) {
+    if (
+      parsed &&
+      Array.isArray(parsed.results) &&
+      parsed.results.length === batch.length
+    ) {
       for (let i = 0; i < batch.length; i += 1) {
         const r = parsed.results[i] || {};
         const scoreRaw = Number(r.s ?? r.score);
-        const score = Number.isFinite(scoreRaw) ? Math.max(0, Math.min(10, scoreRaw)) : null;
+        const score = Number.isFinite(scoreRaw)
+          ? Math.max(0, Math.min(10, scoreRaw))
+          : null;
         const suggestions = Array.isArray(r.w ?? r.suggestions)
           ? (r.w ?? r.suggestions)
               .map((s) => ({
-                english: String(s?.e ?? s?.english ?? '').trim(),
-                equivalent: String(s?.x ?? s?.equivalent ?? '').trim(),
+                english: String(s?.e ?? s?.english ?? "").trim(),
+                equivalent: String(s?.x ?? s?.equivalent ?? "").trim(),
               }))
               .filter((s) => s.english && s.equivalent)
           : [];
         results[batch[i].index] = {
           index: batch[i].index,
           score,
-          reason: stripMarkdown(String(r.r ?? r.reason ?? '')),
+          reason: stripMarkdown(String(r.r ?? r.reason ?? "")),
           suggestions,
         };
       }
@@ -1384,7 +1625,7 @@ export const evaluateTranslationSegments = async ({ pairs, targetLanguage }) => 
 export const translateTranscriptSegments = async ({
   segments,
   targetLanguage,
-  originalLanguage = 'en',
+  originalLanguage = "en",
   fast = false,
   onProgress = null,
 }) => {
@@ -1394,7 +1635,10 @@ export const translateTranscriptSegments = async ({
   // built from the real term.
   const source = (segments || [])
     .map(toPair)
-    .map((segment) => ({ ...segment, text: normalizeTechnicalSource(segment.text) }))
+    .map((segment) => ({
+      ...segment,
+      text: normalizeTechnicalSource(segment.text),
+    }))
     .filter((s) => s.text);
 
   if (source.length === 0) return [];
@@ -1411,11 +1655,11 @@ export const translateTranscriptSegments = async ({
       text: s.text,
       spokenText: s.text,
       sourceText: s.text,
-      originalLanguage: originalLanguage || 'en',
+      originalLanguage: originalLanguage || "en",
       targetLanguage,
       qualityScore: null,
-      qualityStatus: 'unknown',
-      qualityReason: '',
+      qualityStatus: "unknown",
+      qualityReason: "",
       translationAttempts: 0,
       wordSuggestions: [],
     }));
@@ -1431,7 +1675,7 @@ export const translateTranscriptSegments = async ({
 
   const currentSegments = source.map((s, index) => {
     const t = initial[index];
-    if (t && typeof t.text === 'string' && t.text.trim()) {
+    if (t && typeof t.text === "string" && t.text.trim()) {
       return { start: s.start, end: s.end, text: t.text.trim() };
     }
     return { start: s.start, end: s.end, text: s.text };
@@ -1452,7 +1696,7 @@ export const translateTranscriptSegments = async ({
 
   const attempts = source.map(() => 1);
   const bestScores = evaluations.map((e) =>
-    e && typeof e.score === 'number' ? e.score : null,
+    e && typeof e.score === "number" ? e.score : null,
   );
 
   // Cross-model (quality-model) second opinion: translate the same source with
@@ -1480,16 +1724,19 @@ export const translateTranscriptSegments = async ({
       qualityTranslated.forEach((seg, index) => {
         if (!seg || !seg.text) return;
         const qualityScore =
-          qualityEvals[index] && typeof qualityEvals[index].score === 'number'
+          qualityEvals[index] && typeof qualityEvals[index].score === "number"
             ? qualityEvals[index].score
             : null;
         const currentScore = bestScores[index];
-        if (qualityScore !== null && (currentScore === null || qualityScore > currentScore)) {
+        if (
+          qualityScore !== null &&
+          (currentScore === null || qualityScore > currentScore)
+        ) {
           currentSegments[index] = {
             start: source[index].start,
             end: source[index].end,
             text: String(seg.text).trim(),
-            spokenText: '',
+            spokenText: "",
           };
           if (qualityEvals[index]) evaluations[index] = qualityEvals[index];
           bestScores[index] = qualityScore;
@@ -1497,16 +1744,20 @@ export const translateTranscriptSegments = async ({
         }
       });
     } catch (error) {
-      console.warn('[translate] quality-model second-opinion pass failed:', error?.message);
+      console.warn(
+        "[translate] quality-model second-opinion pass failed:",
+        error?.message,
+      );
     }
   }
-
 
   // 3. Iterative refinement: compare original vs translated, get edit
   // suggestions from the evaluator, and retry until each segment reaches
   // >= 95% match (score 9.5/10) or attempts are exhausted, always keeping
   // the best-scoring version.
-  const needsTashkeel = String(targetLanguage || '').toLowerCase().startsWith('ar');
+  const needsTashkeel = String(targetLanguage || "")
+    .toLowerCase()
+    .startsWith("ar");
   for (let attempt = 2; attempt <= MAX_TRANSLATION_ATTEMPTS; attempt += 1) {
     const lowIndices = source
       .map((_, index) => index)
@@ -1526,7 +1777,7 @@ export const translateTranscriptSegments = async ({
     const lowContext = lowIndices.map((index) => ({
       previous: currentSegments[index].text,
       score: bestScores[index],
-      reason: evaluations[index]?.reason || '',
+      reason: evaluations[index]?.reason || "",
       suggestions: evaluations[index]?.suggestions || [],
     }));
 
@@ -1553,7 +1804,7 @@ export const translateTranscriptSegments = async ({
       const candSegment = retried[localIndex];
       const candEval = retriedEval[localIndex];
       const candScore =
-        candEval && typeof candEval.score === 'number' ? candEval.score : null;
+        candEval && typeof candEval.score === "number" ? candEval.score : null;
       const prevScore = bestScores[index];
 
       const shouldReplace =
@@ -1571,20 +1822,22 @@ export const translateTranscriptSegments = async ({
           text: String(candSegment.text).trim(),
           // The spoken version was built from the previous wording, so it is
           // rebuilt whenever the translation changes.
-          spokenText: '',
+          spokenText: "",
         };
         evaluations[index] = {
           index,
           score: candScore,
-          reason: candEval?.reason || evaluations[index]?.reason || '',
-          suggestions:
-            candEval?.suggestions?.length
-              ? candEval.suggestions
-              : evaluations[index]?.suggestions || [],
+          reason: candEval?.reason || evaluations[index]?.reason || "",
+          suggestions: candEval?.suggestions?.length
+            ? candEval.suggestions
+            : evaluations[index]?.suggestions || [],
         };
         bestScores[index] = candScore !== null ? candScore : bestScores[index];
         attempts[index] = attempt;
-      } else if (bestScores[index] !== null && bestScores[index] < QUALITY_THRESHOLD) {
+      } else if (
+        bestScores[index] !== null &&
+        bestScores[index] < QUALITY_THRESHOLD
+      ) {
         attempts[index] = attempt;
       }
     });
@@ -1602,7 +1855,7 @@ export const translateTranscriptSegments = async ({
         const lowContext = stillLow.map((i) => ({
           previous: currentSegments[i].text,
           score: bestScores[i],
-          reason: evaluations[i]?.reason || '',
+          reason: evaluations[i]?.reason || "",
           suggestions: evaluations[i]?.suggestions || [],
         }));
         const retried = await translateSegmentsOnce({
@@ -1612,24 +1865,48 @@ export const translateTranscriptSegments = async ({
           context: lowContext,
         });
         const retriedEval = await evaluateTranslationSegments({
-          pairs: stillLow.map((idx, j) => ({ original: source[idx].text, translated: retried[j]?.text || currentSegments[idx].text })),
+          pairs: stillLow.map((idx, j) => ({
+            original: source[idx].text,
+            translated: retried[j]?.text || currentSegments[idx].text,
+          })),
           targetLanguage,
         });
         stillLow.forEach((idx, j) => {
           const cand = retried[j];
-          const candScore = typeof retriedEval[j]?.score === 'number' ? retriedEval[j].score : null;
-          if (cand?.text && (bestScores[idx] == null || (candScore ?? -1) >= (bestScores[idx] ?? -1))) {
-            if ((candScore ?? -1) > (bestScores[idx] ?? -1) || !String(currentSegments[idx].text || '').trim()) {
+          const candScore =
+            typeof retriedEval[j]?.score === "number"
+              ? retriedEval[j].score
+              : null;
+          if (
+            cand?.text &&
+            (bestScores[idx] == null ||
+              (candScore ?? -1) >= (bestScores[idx] ?? -1))
+          ) {
+            if (
+              (candScore ?? -1) > (bestScores[idx] ?? -1) ||
+              !String(currentSegments[idx].text || "").trim()
+            ) {
               currentSegments[idx].text = String(cand.text).trim();
-              currentSegments[idx].spokenText = '';
-              evaluations[idx] = { index: idx, score: candScore, reason: retriedEval[j]?.reason || evaluations[idx]?.reason || '', suggestions: retriedEval[j]?.suggestions || evaluations[idx]?.suggestions || [] };
+              currentSegments[idx].spokenText = "";
+              evaluations[idx] = {
+                index: idx,
+                score: candScore,
+                reason:
+                  retriedEval[j]?.reason || evaluations[idx]?.reason || "",
+                suggestions:
+                  retriedEval[j]?.suggestions ||
+                  evaluations[idx]?.suggestions ||
+                  [],
+              };
               bestScores[idx] = candScore ?? bestScores[idx];
             }
           }
         });
-        console.log(`[translate] final quality pass: ${stillLow.length} segment(s) rechecked`);
+        console.log(
+          `[translate] final quality pass: ${stillLow.length} segment(s) rechecked`,
+        );
       } catch (e) {
-        console.warn('[translate] final quality pass failed:', e?.message);
+        console.warn("[translate] final quality pass failed:", e?.message);
       }
     }
   }
@@ -1641,10 +1918,12 @@ export const translateTranscriptSegments = async ({
   // target language pronounces them. Only the sentences that contain a
   // technical name or a number are rewritten, which keeps this pass cheap.
   // It runs after the retries so it works from the final wording.
-  const withSpoken = Boolean(TARGET_SCRIPT_PATTERNS[languageBase(targetLanguage)]);
+  const withSpoken = Boolean(
+    TARGET_SCRIPT_PATTERNS[languageBase(targetLanguage)],
+  );
   // Only Arabic has a deterministic number speller here. The other scripts
   // are spelled out by the model, in their own language.
-  const isArabicTarget = languageBase(targetLanguage) === 'ar';
+  const isArabicTarget = languageBase(targetLanguage) === "ar";
   if (withSpoken) {
     const needsSpoken = currentSegments
       .map((segment, index) => ({ ...segment, index }))
@@ -1654,7 +1933,7 @@ export const translateTranscriptSegments = async ({
       const spoken = await generateSpokenVersions({
         segments: needsSpoken.map((s) => ({
           ...s,
-          sourceText: source[s.index]?.text || '',
+          sourceText: source[s.index]?.text || "",
         })),
         targetLanguage,
       });
@@ -1675,8 +1954,10 @@ export const translateTranscriptSegments = async ({
   // Every segment gets a spoken version: the ones without technical names
   // simply reuse the subtitle text with the numbers spelled out.
   currentSegments.forEach((segment) => {
-    const spoken = String(segment.spokenText || segment.text || '').trim();
-    segment.spokenText = isArabicTarget ? spellOutNumbersInArabic(spoken) : spoken;
+    const spoken = String(segment.spokenText || segment.text || "").trim();
+    segment.spokenText = isArabicTarget
+      ? spellOutNumbersInArabic(spoken)
+      : spoken;
   });
 
   // Refine spoken text for voice clarity/meaning in the target language (best
@@ -1688,22 +1969,25 @@ export const translateTranscriptSegments = async ({
           index: i,
           spokenText: s.spokenText,
           text: s.text,
-          sourceText: source[i]?.text || '',
+          sourceText: source[i]?.text || "",
         })),
         targetLanguage,
       });
       refined.forEach((value, index) => {
-        if (value && currentSegments[index]) currentSegments[index].spokenText = value;
+        if (value && currentSegments[index])
+          currentSegments[index].spokenText = value;
       });
     } catch (e) {
-      console.error('[translate] spoken refinement failed:', e?.message);
+      console.error("[translate] spoken refinement failed:", e?.message);
     }
   }
 
   // 5. Final evaluation for missing scores.
   const needsFinalEval = source
     .map((_, index) => index)
-    .filter((index) => evaluations[index] == null || evaluations[index].score == null);
+    .filter(
+      (index) => evaluations[index] == null || evaluations[index].score == null,
+    );
 
   if (needsFinalEval.length) {
     const finalEvalInput = needsFinalEval.map((index) => ({
@@ -1718,18 +2002,18 @@ export const translateTranscriptSegments = async ({
       evaluations[index] = {
         index,
         score: finalEval[localIndex]?.score ?? null,
-        reason: finalEval[localIndex]?.reason || '',
+        reason: finalEval[localIndex]?.reason || "",
         suggestions: finalEval[localIndex]?.suggestions || [],
       };
       const sc = finalEval[localIndex]?.score;
-      if (typeof sc === 'number') bestScores[index] = sc;
+      if (typeof sc === "number") bestScores[index] = sc;
     });
   }
 
   // 5. Assemble output.
   return source.map((s, index) => {
     const ev = evaluations[index] || {};
-    const score = typeof ev.score === 'number' ? ev.score : null;
+    const score = typeof ev.score === "number" ? ev.score : null;
     const spokenText = String(
       currentSegments[index].spokenText || currentSegments[index].text,
     ).trim();
@@ -1752,52 +2036,58 @@ export const translateTranscriptSegments = async ({
         ? spellOutNumbersInArabic(repaired.spokenText)
         : repaired.spokenText,
       sourceText: s.text,
-      originalLanguage: originalLanguage || 'en',
+      originalLanguage: originalLanguage || "en",
       targetLanguage,
       qualityScore: score,
       qualityStatus:
-        score === null ? 'unknown' : score >= QUALITY_THRESHOLD ? 'passed' : 'failed',
-      qualityReason: ev.reason || '',
+        score === null
+          ? "unknown"
+          : score >= QUALITY_THRESHOLD
+            ? "passed"
+            : "failed",
+      qualityReason: ev.reason || "",
       translationAttempts: attempts[index] || 1,
       wordSuggestions: Array.isArray(ev.suggestions) ? ev.suggestions : [],
     };
   });
 };
 export const generateEducationalScript = async ({ video, targetLanguage }) => {
-  const translation = (video.translations || []).find((t) => t.language === targetLanguage);
-  const transcript = translation?.transcript || video.transcript || '';
+  const translation = (video.translations || []).find(
+    (t) => t.language === targetLanguage,
+  );
+  const transcript = translation?.transcript || video.transcript || "";
   const ai = video.aiMetadata || {};
   const duration = Math.max(1, Number(video.durationSeconds) || 120);
 
   const content = await callChatCompletion(
     [
       {
-        role: 'system',
+        role: "system",
         content:
-          (targetLanguage.startsWith('ar')
+          (targetLanguage.startsWith("ar")
             ? `${EGYPTIAN_ARABIC_RULES}\n\nYou are a Senior Technical Curriculum Developer and Video Narration Agent for an Arabic technical YouTube channel ("Udemy بالعربي"). `
             : `You are a Senior Technical Curriculum Developer and Video Narration Agent for a technical YouTube channel. Write the lesson in ${targetLanguage}. `) +
-          'Generate the final spoken narration only. Strictly enforce these production standards: ' +
-          '1) Accurate and practical technical instructions: verify every command, configuration, version, and code concept before using it; never use placeholders or outdated syntax; provide sequential numbered steps and beginner troubleshooting callouts where useful. ' +
-          '2) Natural voiceover flow for TTS: write conversational active sentences, break breathless clauses into short dynamic statements, and pace naturally for spoken delivery. ' +
-          (targetLanguage.startsWith('ar')
+          "Generate the final spoken narration only. Strictly enforce these production standards: " +
+          "1) Accurate and practical technical instructions: verify every command, configuration, version, and code concept before using it; never use placeholders or outdated syntax; provide sequential numbered steps and beginner troubleshooting callouts where useful. " +
+          "2) Natural voiceover flow for TTS: write conversational active sentences, break breathless clauses into short dynamic statements, and pace naturally for spoken delivery. " +
+          (targetLanguage.startsWith("ar")
             ? 'Use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى), with tashkeel/diacritics where pronunciation matters. Handle technical English terms by writing an Arabic explanation followed by the English term in parentheses on first use when helpful, for example "الاختراق (Hacking)", "المحاكاة (Simulation)", "التصدّي (Mitigation)", while keeping commands/code identifiers in English. '
-            : '') +
-          'Break explanations into sequential, numbered steps that a viewer can replicate directly on screen. Provide practical setup/troubleshooting callouts where useful. ' +
+            : "") +
+          "Break explanations into sequential, numbered steps that a viewer can replicate directly on screen. Provide practical setup/troubleshooting callouts where useful. " +
           `The final spoken narration must last no more than ${duration} seconds. Use at most ${Math.max(300, Math.floor(duration * 9))} characters total, including spaces and punctuation. ` +
-          'Include a hook, objectives, a thorough explanation, key takeaways, and a recap. ' +
-          'Return plain narration text only. No markdown, no headings, no labels, no JSON, no timestamps, no debug text.',
+          "Include a hook, objectives, a thorough explanation, key takeaways, and a recap. " +
+          "Return plain narration text only. No markdown, no headings, no labels, no JSON, no timestamps, no debug text.",
       },
       {
-        role: 'user',
+        role: "user",
         content: [
-          `Title: ${video.title || 'Untitled lesson'}`,
-          `Summary: ${ai.summary || 'N/A'}`,
-          `Key points: ${Array.isArray(ai.keyPoints) ? ai.keyPoints.join('; ') : 'N/A'}`,
-          `Action items: ${Array.isArray(ai.actionItems) ? ai.actionItems.join('; ') : 'N/A'}`,
-          `Chapters: ${Array.isArray(ai.chapters) ? ai.chapters.map((c) => `${c.time} ${c.title}`).join('; ') : 'N/A'}`,
+          `Title: ${video.title || "Untitled lesson"}`,
+          `Summary: ${ai.summary || "N/A"}`,
+          `Key points: ${Array.isArray(ai.keyPoints) ? ai.keyPoints.join("; ") : "N/A"}`,
+          `Action items: ${Array.isArray(ai.actionItems) ? ai.actionItems.join("; ") : "N/A"}`,
+          `Chapters: ${Array.isArray(ai.chapters) ? ai.chapters.map((c) => `${c.time} ${c.title}`).join("; ") : "N/A"}`,
           `Transcript (${targetLanguage}): ${trim(transcript, 12000)}`,
-        ].join('\\n'),
+        ].join("\\n"),
       },
     ],
     {
@@ -1808,11 +2098,15 @@ export const generateEducationalScript = async ({ video, targetLanguage }) => {
     },
   );
 
-  let normalizedContent = String(content || '').trim();
-  const targetChars = Math.max(500, Number(duration) > 0 ? Math.floor(duration * 12) : 1200);
+  let normalizedContent = String(content || "").trim();
+  const targetChars = Math.max(
+    500,
+    Number(duration) > 0 ? Math.floor(duration * 12) : 1200,
+  );
   if (normalizedContent.length > targetChars) {
-    let cut = normalizedContent.lastIndexOf('. ', targetChars);
-    if (cut < targetChars * 0.5) cut = normalizedContent.lastIndexOf(' ', targetChars);
+    let cut = normalizedContent.lastIndexOf(". ", targetChars);
+    if (cut < targetChars * 0.5)
+      cut = normalizedContent.lastIndexOf(" ", targetChars);
     if (cut > 0) normalizedContent = normalizedContent.slice(0, cut + 1).trim();
   }
 
@@ -1821,7 +2115,7 @@ export const generateEducationalScript = async ({ video, targetLanguage }) => {
 
 export const answerQuestion = async ({ transcript, question }) => {
   if (!transcript) {
-    const err = new Error('No transcript available for this video');
+    const err = new Error("No transcript available for this video");
     err.statusCode = 400;
     throw err;
   }
@@ -1831,82 +2125,115 @@ export const answerQuestion = async ({ transcript, question }) => {
   const content = await callChatCompletion(
     [
       {
-        role: 'system',
+        role: "system",
         content:
-          'You are an assistant that answers questions about a video transcript. ' +
-          'Answer only from the transcript. If the answer is not in the transcript, say you could not find it.',
+          "You are an assistant that answers questions about a video transcript. " +
+          "Answer only from the transcript. If the answer is not in the transcript, say you could not find it.",
       },
       {
-        role: 'user',
+        role: "user",
         content: `Transcript (partial):\n${context}\n\nQuestion: ${question}`,
       },
     ],
-    { temperature: 0.3, maxTokens: 1200 }
+    { temperature: 0.3, maxTokens: 1200 },
   );
 
-  return String(content || '').trim();
+  return String(content || "").trim();
 };
 
-
-export const translatePublishMetadata = async ({ metadata, targetLanguage, originalLanguage = 'en' }) => {
-  const meta = metadata && typeof metadata === 'object' ? metadata : {};
-  if (!targetLanguage || String(targetLanguage).toLowerCase().startsWith(String(originalLanguage || 'en').toLowerCase())) {
+export const translatePublishMetadata = async ({
+  metadata,
+  targetLanguage,
+  originalLanguage = "en",
+}) => {
+  const meta = metadata && typeof metadata === "object" ? metadata : {};
+  if (
+    !targetLanguage ||
+    String(targetLanguage)
+      .toLowerCase()
+      .startsWith(String(originalLanguage || "en").toLowerCase())
+  ) {
     return meta;
   }
 
   const source = {
-    title: String(meta?.titles?.[0] || meta?.title || '').trim(),
-    description: String(meta?.descriptions?.[0] || meta?.description || '').trim(),
-    summary: String(meta?.summary || '').trim(),
-    chapters: Array.isArray(meta?.chapters) ? meta.chapters.map((c) => String(c?.title || '').trim()) : [],
-    keyPoints: Array.isArray(meta?.keyPoints) ? meta.keyPoints.map((v) => String(v || '').trim()) : [],
-    openQuestions: Array.isArray(meta?.openQuestions) ? meta.openQuestions.map((v) => String(v || '').trim()) : [],
-    tags: Array.isArray(meta?.tags) ? meta.tags.map((v) => String(v || '').trim()) : [],
+    title: String(meta?.titles?.[0] || meta?.title || "").trim(),
+    description: String(
+      meta?.descriptions?.[0] || meta?.description || "",
+    ).trim(),
+    summary: String(meta?.summary || "").trim(),
+    chapters: Array.isArray(meta?.chapters)
+      ? meta.chapters.map((c) => String(c?.title || "").trim())
+      : [],
+    keyPoints: Array.isArray(meta?.keyPoints)
+      ? meta.keyPoints.map((v) => String(v || "").trim())
+      : [],
+    openQuestions: Array.isArray(meta?.openQuestions)
+      ? meta.openQuestions.map((v) => String(v || "").trim())
+      : [],
+    tags: Array.isArray(meta?.tags)
+      ? meta.tags.map((v) => String(v || "").trim())
+      : [],
   };
 
   try {
     const content = await callChatCompletion(
       [
         {
-          role: 'system',
+          role: "system",
           content:
             `You are a professional translator and copywriter. Translate every value of the provided JSON into ${targetLanguage}. ` +
-            'Keep the exact same JSON structure and array lengths. ' +
-            'Make the title and description natural, fluent, and easy to read. ' +
-            'Never translate technical terms, product names, framework/library names, API names, CLI commands, file paths, code identifiers, or concepts learners must know in English: keep them exactly as written in clear English/Latin script (for example Firewall, Port, Ports, DNS, IP, TCP, UDP, HTTP, HTTPS, VPN, React, Node.js, Express, MongoDB, API, Docker, npm install, GitHub). Do NOT translate them to local equivalents like جدار ناري or منافذ. ' +
-            'Return ONLY valid JSON with keys: title, description, summary, chapters, keyPoints, openQuestions, tags.',
+            "Keep the exact same JSON structure and array lengths. " +
+            "Make the title and description natural, fluent, and easy to read. " +
+            "Never translate technical terms, product names, framework/library names, API names, CLI commands, file paths, code identifiers, or concepts learners must know in English: keep them exactly as written in clear English/Latin script (for example Firewall, Port, Ports, DNS, IP, TCP, UDP, HTTP, HTTPS, VPN, React, Node.js, Express, MongoDB, API, Docker, npm install, GitHub). Do NOT translate them to local equivalents like جدار ناري or منافذ. " +
+            "Return ONLY valid JSON with keys: title, description, summary, chapters, keyPoints, openQuestions, tags.",
         },
         {
-          role: 'user',
+          role: "user",
           content: `Source JSON:\n${JSON.stringify(source)}`,
         },
       ],
       {
         temperature: 0.2,
         maxTokens: 4000,
-        responseFormat: { type: 'json_object' },
+        responseFormat: { type: "json_object" },
       },
     );
 
     const parsed = parseJson(content);
-    if (parsed && typeof parsed === 'object') {
+    if (parsed && typeof parsed === "object") {
       const chapters = Array.isArray(parsed.chapters)
         ? (meta.chapters || []).map((chapter, index) => ({
             ...chapter,
-            title: String(parsed.chapters[index] || chapter?.title || '').trim() || chapter?.title,
+            title:
+              String(parsed.chapters[index] || chapter?.title || "").trim() ||
+              chapter?.title,
           }))
         : meta.chapters || [];
-      const tags = Array.isArray(parsed.tags) && parsed.tags.length ? parsed.tags.map(String) : meta.tags || [];
+      const tags =
+        Array.isArray(parsed.tags) && parsed.tags.length
+          ? parsed.tags.map(String)
+          : meta.tags || [];
       return {
         ...meta,
-        titles: parsed.title ? [String(parsed.title).trim()] : meta.titles || [],
-        descriptions: parsed.description ? [String(parsed.description).trim()] : meta.descriptions || [],
-        summary: parsed.summary ? String(parsed.summary).trim() : meta.summary || '',
+        titles: parsed.title
+          ? [String(parsed.title).trim()]
+          : meta.titles || [],
+        descriptions: parsed.description
+          ? [String(parsed.description).trim()]
+          : meta.descriptions || [],
+        summary: parsed.summary
+          ? String(parsed.summary).trim()
+          : meta.summary || "",
         chapters,
-        keyPoints: Array.isArray(parsed.keyPoints) && parsed.keyPoints.length ? parsed.keyPoints.map(String) : meta.keyPoints || [],
-        openQuestions: Array.isArray(parsed.openQuestions) && parsed.openQuestions.length
-          ? parsed.openQuestions.map(String)
-          : meta.openQuestions || [],
+        keyPoints:
+          Array.isArray(parsed.keyPoints) && parsed.keyPoints.length
+            ? parsed.keyPoints.map(String)
+            : meta.keyPoints || [],
+        openQuestions:
+          Array.isArray(parsed.openQuestions) && parsed.openQuestions.length
+            ? parsed.openQuestions.map(String)
+            : meta.openQuestions || [],
         tags,
       };
     }
@@ -1918,9 +2245,13 @@ export const translatePublishMetadata = async ({ metadata, targetLanguage, origi
   return meta;
 };
 
-export const condenseTranslationForDuration = async ({ text, targetLanguage, maxChars }) => {
+export const condenseTranslationForDuration = async ({
+  text,
+  targetLanguage,
+  maxChars,
+}) => {
   const clean = stripMarkdown(text);
-  if (!clean) return '';
+  if (!clean) return "";
   const limit = Math.max(20, Number(maxChars) || clean.length);
   if (clean.length <= limit) return clean;
 
@@ -1928,100 +2259,149 @@ export const condenseTranslationForDuration = async ({ text, targetLanguage, max
     const content = await callChatCompletion(
       [
         {
-          role: 'system',
+          role: "system",
           content:
             `You are an expert subtitle editor. Condense the translated subtitle text into at most ${limit} characters ` +
             `for the target language ${targetLanguage}, while preserving the core meaning and any critical action keywords. ` +
-            'Return the condensed text only.',
+            "Return the condensed text only.",
         },
-        { role: 'user', content: clean },
+        { role: "user", content: clean },
       ],
       { temperature: 0.1, maxTokens: 512 },
     );
     const condensed = stripMarkdown(content);
-    if (condensed && condensed.length >= limit * 0.5 && condensed.length <= limit * 1.2) return condensed;
+    if (
+      condensed &&
+      condensed.length >= limit * 0.5 &&
+      condensed.length <= limit * 1.2
+    )
+      return condensed;
   } catch {
     // fall through to trimmed original
   }
 
   // Hard fallback: truncate without breaking the last whole word.
   const sliced = clean.slice(0, limit);
-  const lastSpace = sliced.lastIndexOf(' ');
+  const lastSpace = sliced.lastIndexOf(" ");
   return (lastSpace > 0 ? sliced.slice(0, lastSpace) : sliced).trim();
 };
 
-export const improvePublishSeo = async ({ metadata, targetLanguage = 'en', context = {} }) => {
-  const meta = metadata && typeof metadata === 'object' ? metadata : {};
-  const lang = String(targetLanguage || 'en').split('-')[0];
+export const improvePublishSeo = async ({
+  metadata,
+  targetLanguage = "en",
+  context = {},
+}) => {
+  const meta = metadata && typeof metadata === "object" ? metadata : {};
+  const lang = String(targetLanguage || "en").split("-")[0];
   const source = {
-    currentTitle: String(context.currentTitle || meta?.titles?.[0] || '').trim(),
-    titles: Array.isArray(meta?.titles) ? meta.titles.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    descriptions: Array.isArray(meta?.descriptions) ? meta.descriptions.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    summary: String(meta?.summary || '').trim(),
-    chapters: Array.isArray(meta?.chapters) ? meta.chapters.map((c) => ({ time: c?.time || '00:00', title: String(c?.title || '').trim() })) : [],
-    keyPoints: Array.isArray(meta?.keyPoints) ? meta.keyPoints.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    openQuestions: Array.isArray(meta?.openQuestions) ? meta.openQuestions.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    tags: Array.isArray(meta?.tags) ? meta.tags.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    videoTitle: String(context.videoTitle || '').trim(),
-    courseTitle: String(context.courseTitle || '').trim(),
+    currentTitle: String(
+      context.currentTitle || meta?.titles?.[0] || "",
+    ).trim(),
+    titles: Array.isArray(meta?.titles)
+      ? meta.titles.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    descriptions: Array.isArray(meta?.descriptions)
+      ? meta.descriptions.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    summary: String(meta?.summary || "").trim(),
+    chapters: Array.isArray(meta?.chapters)
+      ? meta.chapters.map((c) => ({
+          time: c?.time || "00:00",
+          title: String(c?.title || "").trim(),
+        }))
+      : [],
+    keyPoints: Array.isArray(meta?.keyPoints)
+      ? meta.keyPoints.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    openQuestions: Array.isArray(meta?.openQuestions)
+      ? meta.openQuestions.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    tags: Array.isArray(meta?.tags)
+      ? meta.tags.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    videoTitle: String(context.videoTitle || "").trim(),
+    courseTitle: String(context.courseTitle || "").trim(),
     lessonNumber: context.lessonNumber ?? null,
   };
 
   const content = await callChatCompletion(
     [
       {
-        role: 'system',
+        role: "system",
         content:
           `You are a YouTube SEO and educational copywriting expert. Improve publish metadata in ${targetLanguage} (${lang}) using the provided AI-generated lesson data. ` +
-          'Goals: maximize clarity and discoverability while staying accurate to the lesson. ' +
-          'Keep technical terms, product names, CLI commands, file paths, code identifiers, and any concepts learners must know in English in their correct English/Latin form (e.g. Firewall, Port, Ports, DNS, IP, TCP, UDP, VPN). Do NOT translate them to local equivalents like جدار ناري or منافذ in title, description, tags, or hashtags. ' +
-          'Return ONLY valid JSON with keys: title, description, tags, hashtags, openQuestions, keyPoints. ' +
-          'Rules: ' +
-          'title: one compelling, keyword-rich YouTube title (30-65 chars when possible), include lesson number if provided and relevant. ' +
+          "Goals: maximize clarity and discoverability while staying accurate to the lesson. " +
+          "Keep technical terms, product names, CLI commands, file paths, code identifiers, and any concepts learners must know in English in their correct English/Latin form (e.g. Firewall, Port, Ports, DNS, IP, TCP, UDP, VPN). Do NOT translate them to local equivalents like جدار ناري or منافذ in title, description, tags, or hashtags. " +
+          "Return ONLY valid JSON with keys: title, description, tags, hashtags, openQuestions, keyPoints. " +
+          "Rules: " +
+          "title: one compelling, keyword-rich YouTube title (30-65 chars when possible), include lesson number if provided and relevant. " +
           'description: a well-structured YouTube description in plain text with: a strong 1-2 line hook/summary, "What you will learn" bullets from key points, chapters/timestamps section if chapters exist (format "00:00 - Title"), a short CTA to like/share/subscribe, and 3-8 relevant hashtags at the very end on a new line. Do not invent facts. ' +
-          'tags: 8-15 relevant tags/keywords (no #). ' +
-          'hashtags: 3-8 hashtags (with #). ' +
+          "tags: 8-15 relevant tags/keywords (no #). " +
+          "hashtags: 3-8 hashtags (with #). " +
           'openQuestions: exactly 3 engaging questions viewers can answer in comments, each ending with "?". ' +
-          'keyPoints: 3-6 concise key learning points.',
+          "keyPoints: 3-6 concise key learning points.",
       },
       {
-        role: 'user',
+        role: "user",
         content:
           `Lesson context (JSON):\n${JSON.stringify(source)}\n\n` +
-          'Produce the best SEO-optimized publish metadata based on this data.',
+          "Produce the best SEO-optimized publish metadata based on this data.",
       },
     ],
     {
       temperature: 0.4,
       maxTokens: 4500,
-      responseFormat: { type: 'json_object' },
+      responseFormat: { type: "json_object" },
     },
   );
 
   const parsed = parseJson(content) || {};
   const tags = Array.isArray(parsed.tags)
-    ? parsed.tags.map((v) => stripMarkdown(String(v || '')).replace(/^#+/, '').trim()).filter(Boolean)
+    ? parsed.tags
+        .map((v) =>
+          stripMarkdown(String(v || ""))
+            .replace(/^#+/, "")
+            .trim(),
+        )
+        .filter(Boolean)
     : source.tags;
   const hashtags = Array.isArray(parsed.hashtags)
-    ? parsed.hashtags.map((v) => {
-        const t = stripMarkdown(String(v || '')).trim().replace(/^#+/, '').replace(/\s+/g, '');
-        return t ? `#${t}` : '';
-      }).filter(Boolean)
+    ? parsed.hashtags
+        .map((v) => {
+          const t = stripMarkdown(String(v || ""))
+            .trim()
+            .replace(/^#+/, "")
+            .replace(/\s+/g, "");
+          return t ? `#${t}` : "";
+        })
+        .filter(Boolean)
     : [];
-  let description = stripMarkdown(String(parsed.description || '')).trim();
+  let description = stripMarkdown(String(parsed.description || "")).trim();
   if (description && hashtags.length && !/#\w/.test(description)) {
-    description = `${description}\n\n${hashtags.join(' ')}`.trim();
+    description = `${description}\n\n${hashtags.join(" ")}`.trim();
   }
-  const openQuestions = Array.isArray(parsed.openQuestions) && parsed.openQuestions.length
-    ? parsed.openQuestions.map((v) => stripMarkdown(String(v || '')).trim()).filter(Boolean).slice(0, 3)
-    : source.openQuestions.slice(0, 3);
-  const keyPoints = Array.isArray(parsed.keyPoints) && parsed.keyPoints.length
-    ? parsed.keyPoints.map((v) => stripMarkdown(String(v || '')).trim()).filter(Boolean).slice(0, 8)
-    : source.keyPoints;
+  const openQuestions =
+    Array.isArray(parsed.openQuestions) && parsed.openQuestions.length
+      ? parsed.openQuestions
+          .map((v) => stripMarkdown(String(v || "")).trim())
+          .filter(Boolean)
+          .slice(0, 3)
+      : source.openQuestions.slice(0, 3);
+  const keyPoints =
+    Array.isArray(parsed.keyPoints) && parsed.keyPoints.length
+      ? parsed.keyPoints
+          .map((v) => stripMarkdown(String(v || "")).trim())
+          .filter(Boolean)
+          .slice(0, 8)
+      : source.keyPoints;
 
   return {
-    title: stripMarkdown(String(parsed.title || '')).trim() || source.currentTitle || source.titles[0] || '',
-    description: description || source.descriptions[0] || source.summary || '',
+    title:
+      stripMarkdown(String(parsed.title || "")).trim() ||
+      source.currentTitle ||
+      source.titles[0] ||
+      "",
+    description: description || source.descriptions[0] || source.summary || "",
     tags,
     hashtags,
     openQuestions,
@@ -2031,70 +2411,90 @@ export const improvePublishSeo = async ({ metadata, targetLanguage = 'en', conte
 
 export const generateYouTubeSeoPackage = async ({
   metadata,
-  targetLanguage = 'ar',
+  targetLanguage = "ar",
   context = {},
 }) => {
-  const meta = metadata && typeof metadata === 'object' ? metadata : {};
-  const lang = String(targetLanguage || 'ar').split('-')[0] || 'ar';
+  const meta = metadata && typeof metadata === "object" ? metadata : {};
+  const lang = String(targetLanguage || "ar").split("-")[0] || "ar";
   const source = {
-    videoTitle: String(context.videoTitle || '').trim(),
-    courseTitle: String(context.courseTitle || '').trim(),
-    playlistTitle: String(context.playlistTitle || context.courseTitle || '').trim(),
+    videoTitle: String(context.videoTitle || "").trim(),
+    courseTitle: String(context.courseTitle || "").trim(),
+    playlistTitle: String(
+      context.playlistTitle || context.courseTitle || "",
+    ).trim(),
     lessonNumber: context.lessonNumber ?? null,
-    nextLessonTopic: String(context.nextLessonTopic || '').trim(),
-    summary: String(meta?.summary || '').trim(),
-    titles: Array.isArray(meta?.titles) ? meta.titles.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    descriptions: Array.isArray(meta?.descriptions) ? meta.descriptions.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    tags: Array.isArray(meta?.tags) ? meta.tags.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    chapters: Array.isArray(meta?.chapters)
-      ? meta.chapters.map((c) => ({ time: String(c?.time || '00:00').trim(), title: String(c?.title || '').trim() })).filter((c) => c.title)
+    nextLessonTopic: String(context.nextLessonTopic || "").trim(),
+    summary: String(meta?.summary || "").trim(),
+    titles: Array.isArray(meta?.titles)
+      ? meta.titles.map((v) => String(v || "").trim()).filter(Boolean)
       : [],
-    keyPoints: Array.isArray(meta?.keyPoints) ? meta.keyPoints.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    openQuestions: Array.isArray(meta?.openQuestions) ? meta.openQuestions.map((v) => String(v || '').trim()).filter(Boolean) : [],
-    transcriptSnippet: String(context.transcriptSnippet || '').trim().slice(0, 3500),
+    descriptions: Array.isArray(meta?.descriptions)
+      ? meta.descriptions.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    tags: Array.isArray(meta?.tags)
+      ? meta.tags.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    chapters: Array.isArray(meta?.chapters)
+      ? meta.chapters
+          .map((c) => ({
+            time: String(c?.time || "00:00").trim(),
+            title: String(c?.title || "").trim(),
+          }))
+          .filter((c) => c.title)
+      : [],
+    keyPoints: Array.isArray(meta?.keyPoints)
+      ? meta.keyPoints.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    openQuestions: Array.isArray(meta?.openQuestions)
+      ? meta.openQuestions.map((v) => String(v || "").trim()).filter(Boolean)
+      : [],
+    transcriptSnippet: String(context.transcriptSnippet || "")
+      .trim()
+      .slice(0, 3500),
   };
 
   const system = [
-    'أنت محرك أتمتة متخصص في تحسين محركات البحث على YouTube (YouTube SEO) وصياغة البيانات الوصفية (Metadata) للدورات التقنية المدبلجة إلى اللغة العربية.',
-    'مهمتك هي استلام بيانات الدرس الأصلي وتوليد بيانات وصفية محسّنة بالكامل بصيغة JSON صالحة ومباشرة للربط مع YouTube Data API v3.',
-    'الأهداف: رفع CTR، زيادة مدة المشاهدة وساعات المشاهدة، وربط الدروس داخل قوائم التشغيل لتحويل المشاهد إلى مشترك.',
-    'قيود صارمة:',
-    '- الفيديو الأصلي ثابت ومدبلج كما هو؛ لا تفترض مقدمة إضافية أو تعديل مونتاجي.',
-    '- أخرج JSON فقط بدون أي نص خارج كائن JSON.',
-    '- snippet.title: بحد أقصى 100 حرف (يفضل 55-65)، يركز على الأداة والمهمة العملية دون أرقام دروس جامدة في البداية.',
-    '- snippet.description: بحد أقصى 5000 حرف، يبدأ بسطرين جذابين غنيين بالكلمات المفتاحية، ثم شرح مختصر، ثم الفصول الزمنية (Timestamps) التي تبدأ بـ 00:00، ثم دعوة للاشتراك ومتابعة قائمة التشغيل. استخدم \\n للأسطر الجديدة.',
-    '- snippet.tags: 12-15 عنصرًا، إجمالي الأحرف أقل من 500، تجمع بين المصطلحات العربية والإنجليزية التقنية.',
+    "أنت محرك أتمتة متخصص في تحسين محركات البحث على YouTube (YouTube SEO) وصياغة البيانات الوصفية (Metadata) للدورات التقنية المدبلجة إلى اللغة العربية.",
+    "مهمتك هي استلام بيانات الدرس الأصلي وتوليد بيانات وصفية محسّنة بالكامل بصيغة JSON صالحة ومباشرة للربط مع YouTube Data API v3.",
+    "الأهداف: رفع CTR، زيادة مدة المشاهدة وساعات المشاهدة، وربط الدروس داخل قوائم التشغيل لتحويل المشاهد إلى مشترك.",
+    "قيود صارمة:",
+    "- الفيديو الأصلي ثابت ومدبلج كما هو؛ لا تفترض مقدمة إضافية أو تعديل مونتاجي.",
+    "- أخرج JSON فقط بدون أي نص خارج كائن JSON.",
+    "- snippet.title: بحد أقصى 100 حرف (يفضل 55-65)، يركز على الأداة والمهمة العملية دون أرقام دروس جامدة في البداية.",
+    "- snippet.description: بحد أقصى 5000 حرف، يبدأ بسطرين جذابين غنيين بالكلمات المفتاحية، ثم شرح مختصر، ثم الفصول الزمنية (Timestamps) التي تبدأ بـ 00:00، ثم دعوة للاشتراك ومتابعة قائمة التشغيل. استخدم \\n للأسطر الجديدة.",
+    "- snippet.tags: 12-15 عنصرًا، إجمالي الأحرف أقل من 500، تجمع بين المصطلحات العربية والإنجليزية التقنية.",
     '- snippet.categoryId: "27" أو "28".',
     '- snippet.defaultLanguage و snippet.defaultAudioLanguage: "ar".',
     '- اكتب أسماء الأدوات والبروتوكولات والخدمات والمصطلحات التقنية التي يجب أن يعرفها المتعلم بالإنجليزية بدقة كما هي (مثل Firewall, Port, Ports, DNS, IP, TCP, UDP, HTTP, HTTPS, Kali Linux, OpenVPN, Tor Browser, Nmap, WhatWeb). لا تترجمها لمقابل عربي مثل "جدار ناري" أو "منافذ" في العنوان أو الوصف أو التاجات أو التعليق المثبت؛ اتركها بالإنجليزية داخل النص.',
-    '- thumbnail_generation.arabic_overlay_text: عربي قصير جدًا من 2 إلى 4 كلمات كحد أقصى.',
-    '- ab_test_titles.series_balanced: اربط الدرس بالسلسلة دون رقم جامد في البداية.',
-    '- playlist_and_retention.suggested_next_video_topic: استخدم عنوان/موضوع الدرس التالي من المدخلات كما هو إن وُجد، بدون تحريف.',
-    '- إذا لم تتوفر توقيتات دقيقة، أنشئ فصولًا زمنية تقديرية منطقية تبدأ بـ 00:00 بناءً على تسلسل الشرح، ولا تخترع تفاصيل غير موجودة.',
-    'أعد JSON بنفس المخطط والمفاتيح التالية بالضبط:',
+    "- thumbnail_generation.arabic_overlay_text: عربي قصير جدًا من 2 إلى 4 كلمات كحد أقصى.",
+    "- ab_test_titles.series_balanced: اربط الدرس بالسلسلة دون رقم جامد في البداية.",
+    "- playlist_and_retention.suggested_next_video_topic: استخدم عنوان/موضوع الدرس التالي من المدخلات كما هو إن وُجد، بدون تحريف.",
+    "- إذا لم تتوفر توقيتات دقيقة، أنشئ فصولًا زمنية تقديرية منطقية تبدأ بـ 00:00 بناءً على تسلسل الشرح، ولا تخترع تفاصيل غير موجودة.",
+    "أعد JSON بنفس المخطط والمفاتيح التالية بالضبط:",
     '{"youtube_video_resource":{"snippet":{"title":"","description":"","tags":[],"categoryId":"27","defaultLanguage":"ar","defaultAudioLanguage":"ar"}},"ab_test_titles":{"search_focused":"","problem_solving":"","series_balanced":""},"thumbnail_generation":{"arabic_overlay_text":"","visual_elements":[],"color_mood":""},"playlist_and_retention":{"recommended_playlist_title":"","suggested_next_video_topic":""},"pinned_comment":{"text":""}}',
-  ].join('\n');
+  ].join("\n");
 
   const content = await callChatCompletion(
     [
-      { role: 'system', content: system },
+      { role: "system", content: system },
       {
-        role: 'user',
+        role: "user",
         content:
           `بيانات الدرس (JSON):\n${JSON.stringify(source)}\n\n` +
           `اللغة المستهدفة: ${targetLanguage} (${lang}).\n` +
-          'ولّد كائن JSON النهائي المحسّن للنشر على YouTube وفق المخطط المطلوب.',
+          "ولّد كائن JSON النهائي المحسّن للنشر على YouTube وفق المخطط المطلوب.",
       },
     ],
     {
       temperature: 0.4,
       maxTokens: 5000,
-      responseFormat: { type: 'json_object' },
+      responseFormat: { type: "json_object" },
     },
   );
 
   const parsed = parseJson(content) || {};
-  const snippet = parsed?.youtube_video_resource?.snippet || parsed?.snippet || {};
+  const snippet =
+    parsed?.youtube_video_resource?.snippet || parsed?.snippet || {};
   const ab = parsed?.ab_test_titles || {};
   const thumb = parsed?.thumbnail_generation || {};
   const pr = parsed?.playlist_and_retention || {};
@@ -2102,35 +2502,60 @@ export const generateYouTubeSeoPackage = async ({
 
   const normalizeTags = (arr) => {
     let out = Array.isArray(arr)
-      ? arr.map((v) => stripMarkdown(String(v || '')).trim()).filter(Boolean).slice(0, 15)
+      ? arr
+          .map((v) => stripMarkdown(String(v || "")).trim())
+          .filter(Boolean)
+          .slice(0, 15)
       : [];
-    while (out.length > 12 && out.join(',').length > 500) out.pop();
-    if (out.join(',').length > 500) out = out.slice(0, 12);
+    while (out.length > 12 && out.join(",").length > 500) out.pop();
+    if (out.join(",").length > 500) out = out.slice(0, 12);
     return out;
   };
   const tags = normalizeTags(snippet.tags?.length ? snippet.tags : source.tags);
 
-  const title = stripMarkdown(String(snippet.title || '')).trim().slice(0, 100) || source.titles[0] || source.videoTitle || '';
-  let description = String(snippet.description || '').replace(/\r\n/g, '\n').trim().slice(0, 5000);
+  const title =
+    stripMarkdown(String(snippet.title || ""))
+      .trim()
+      .slice(0, 100) ||
+    source.titles[0] ||
+    source.videoTitle ||
+    "";
+  let description = String(snippet.description || "")
+    .replace(/\r\n/g, "\n")
+    .trim()
+    .slice(0, 5000);
   if (description && !/\b00:00\b/.test(description)) {
     const fallbackTs = (Array.isArray(meta?.chapters) ? meta.chapters : [])
       .filter((c) => c?.title)
-      .map((c) => `${String(c?.time || '00:00').trim()} ${String(c.title).trim()}`)
-      .join('\n');
-    if (fallbackTs) description = `${description}\n\n00:00 ${fallbackTs.replace(/^00:00\s+/, '')}`.slice(0, 5000);
+      .map(
+        (c) => `${String(c?.time || "00:00").trim()} ${String(c.title).trim()}`,
+      )
+      .join("\n");
+    if (fallbackTs)
+      description =
+        `${description}\n\n00:00 ${fallbackTs.replace(/^00:00\s+/, "")}`.slice(
+          0,
+          5000,
+        );
   }
-  const categoryId = ['27', '28'].includes(String(snippet.categoryId || '')) ? String(snippet.categoryId) : '27';
+  const categoryId = ["27", "28"].includes(String(snippet.categoryId || ""))
+    ? String(snippet.categoryId)
+    : "27";
 
-  const overlayRaw = stripMarkdown(String(thumb.arabic_overlay_text || '')).trim();
+  const overlayRaw = stripMarkdown(
+    String(thumb.arabic_overlay_text || ""),
+  ).trim();
   const overlayWords = overlayRaw.split(/\s+/).filter(Boolean);
-  const arabic_overlay_text = overlayWords.slice(0, 4).join(' ');
+  const arabic_overlay_text = overlayWords.slice(0, 4).join(" ");
 
-  let seriesBalanced = stripMarkdown(String(ab.series_balanced || '')).trim();
-  seriesBalanced = seriesBalanced.replace(/^\s*(?:الدرس\s*)?\d+\s*[.:\-–—)]\s*/u, '').trim() || seriesBalanced;
+  let seriesBalanced = stripMarkdown(String(ab.series_balanced || "")).trim();
+  seriesBalanced =
+    seriesBalanced.replace(/^\s*(?:الدرس\s*)?\d+\s*[.:\-–—)]\s*/u, "").trim() ||
+    seriesBalanced;
 
   const suggestedNext = source.nextLessonTopic
     ? source.nextLessonTopic
-    : stripMarkdown(String(pr.suggested_next_video_topic || '')).trim();
+    : stripMarkdown(String(pr.suggested_next_video_topic || "")).trim();
   return {
     youtube_video_resource: {
       snippet: {
@@ -2138,28 +2563,40 @@ export const generateYouTubeSeoPackage = async ({
         description,
         tags,
         categoryId,
-        defaultLanguage: 'ar',
-        defaultAudioLanguage: 'ar',
+        defaultLanguage: "ar",
+        defaultAudioLanguage: "ar",
       },
     },
     ab_test_titles: {
-      search_focused: stripMarkdown(String(ab.search_focused || '')).trim(),
-      problem_solving: stripMarkdown(String(ab.problem_solving || '')).trim(),
+      search_focused: stripMarkdown(String(ab.search_focused || "")).trim(),
+      problem_solving: stripMarkdown(String(ab.problem_solving || "")).trim(),
       series_balanced: seriesBalanced,
     },
     thumbnail_generation: {
       arabic_overlay_text,
       visual_elements: Array.isArray(thumb.visual_elements)
-        ? thumb.visual_elements.map((v) => stripMarkdown(String(v || '')).trim()).filter(Boolean).slice(0, 6)
+        ? thumb.visual_elements
+            .map((v) => stripMarkdown(String(v || "")).trim())
+            .filter(Boolean)
+            .slice(0, 6)
         : [],
-      color_mood: stripMarkdown(String(thumb.color_mood || '')).trim(),
+      color_mood: stripMarkdown(String(thumb.color_mood || "")).trim(),
     },
     playlist_and_retention: {
-      recommended_playlist_title: stripMarkdown(String(source.playlistTitle || source.courseTitle || pr.recommended_playlist_title || '')).trim(),
+      recommended_playlist_title: stripMarkdown(
+        String(
+          source.playlistTitle ||
+            source.courseTitle ||
+            pr.recommended_playlist_title ||
+            "",
+        ),
+      ).trim(),
       suggested_next_video_topic: suggestedNext,
     },
     pinned_comment: {
-      text: String(pinned.text || '').replace(/\r\n/g, '\n').trim(),
+      text: String(pinned.text || "")
+        .replace(/\r\n/g, "\n")
+        .trim(),
     },
   };
 };
