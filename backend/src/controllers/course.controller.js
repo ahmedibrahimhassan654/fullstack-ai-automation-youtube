@@ -795,6 +795,50 @@ export const getCompilation = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: { compilation, publishDefaults: defaults } });
 });
 
+export const deleteCompilation = asyncHandler(async (req, res) => {
+  const compilation = await CourseCompilation.findOne({ _id: req.params.compilationId, course: req.params.id, owner: req.user._id });
+  if (!compilation) { const err = new Error('Compilation not found'); err.statusCode = 404; throw err; }
+  if (['merging', 'dubbing'].includes(compilation.status)) {
+    const err = new Error('Cannot delete a compilation while it is running');
+    err.statusCode = 409;
+    throw err;
+  }
+  await compilation.deleteOne();
+  res.status(200).json({ success: true, message: 'Compilation deleted' });
+});
+
+export const rerunCompilation = asyncHandler(async (req, res) => {
+  const compilation = await CourseCompilation.findOne({ _id: req.params.compilationId, course: req.params.id, owner: req.user._id });
+  if (!compilation) { const err = new Error('Compilation not found'); err.statusCode = 404; throw err; }
+  if (['merging', 'dubbing'].includes(compilation.status)) {
+    const err = new Error('Compilation is already running');
+    err.statusCode = 409;
+    throw err;
+  }
+  compilation.status = 'merging';
+  compilation.progress = 2;
+  compilation.error = null;
+  compilation.startedAt = new Date();
+  compilation.completedAt = null;
+  compilation.outputUrl = null;
+  compilation.outputStoragePath = null;
+  compilation.outputStorageProvider = 'local';
+  compilation.subtitlesUrl = null;
+  compilation.segments = [];
+  compilation.mergedSourceUrl = null;
+  compilation.mergedSourceStoragePath = null;
+  compilation.mergedSourceStorageProvider = 'local';
+  compilation.youtubeVideoId = compilation.youtubeVideoId || null; // keep published link? better keep
+  // Keep YouTube publish fields as-is; rerun only regenerates media.
+  await compilation.save();
+
+  runCourseCompilation({ compilationId: compilation._id }).catch((error) => {
+    console.error('[rerunCompilation] background failed:', error);
+  });
+
+  res.status(202).json({ success: true, message: 'Compilation rerun started', data: { compilation: compilation.toObject() } });
+});
+
 export const publishCompilation = asyncHandler(async (req, res) => {
   const course = await Course.findOne({ _id: req.params.id, owner: req.user._id });
   if (!course) { const err = new Error('Course not found'); err.statusCode = 404; throw err; }

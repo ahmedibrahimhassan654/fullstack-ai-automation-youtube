@@ -4,7 +4,7 @@ import {
   repairTechnicalTerms,
 } from "./technicalTerms.service.js";
 
-const EGYPTIAN_ARABIC_RULES = `You are an expert AI Audio Translation & Transcription Agent specializing in Egyptian Arabic. Follow these core principles: deliver authentic modern Egyptian Arabic (اللهجة المصرية); maintain Arabic grammar, pronouns, verb conjugations and gender agreement; identify technical English terms without natural Arabic translations and keep them in English when needed; adapt speech patterns into clear, natural, well-structured text while preserving educational intent.`;
+const ARABIC_MSA_RULES = `You are an expert Arabic narration/translation editor specializing in clear Modern Standard Arabic (الفصحى الحديثة). Follow these core principles: use clear, grammatically correct, natural MSA suitable for educational voiceover; avoid slang, dialect, and awkward terse constructions; use complete, easy-to-understand sentences with correct i'rab/word choice and proper agreement; add tashkeel/diacritics where they improve pronunciation clarity; keep technical terms, commands, product names, and concepts that learners must know in English in English.`;
 
 const stripMarkdown = (text) =>
   String(text || "")
@@ -957,7 +957,7 @@ const buildTranslationMessages = ({
     'GRAMMAR AND MEANING: use correct tense, mood, gender, number, person and pronoun agreement in the target language, matching the source intent and timing/context (e.g. install/instalar/instalación in the correct form). Translate process-control phrases accurately (e.g. "kill the process/terminal operation" means stop/terminate it), while keeping command names unchanged. ' +
     "Keep the meaning faithful and the phrasing natural and clear for dubbing; preserve timing suitability and avoid unnecessary wordiness. Each translated segment must be clear and pronounceable. " +
     (String(targetLanguage).toLowerCase().startsWith("ar")
-      ? "For Arabic, always use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics for correct pronunciation. Keep the phrasing natural and suitable for spoken dubbing while maintaining proper Arabic grammar. "
+      ? 'For Arabic, always use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics for correct pronunciation. Prefer clear complete sentences with normal word order; avoid ambiguous or terse phrasing (for example write "تمَّ تَثْبِيتُهُ لَدَيْنَا" not "مُثَبَّتًا لَدَيْنَا"). Make every sentence easy to understand when heard aloud. '
       : "") +
     (highQuality
       ? "Produce a HIGH-QUALITY translation: accurate meaning, natural phrasing, correct grammar, consistent terminology, and faithful tone. Avoid literal word-by-word translation; adapt idioms naturally. "
@@ -1390,7 +1390,7 @@ const translateBatchResilient = async ({
                   `Translate the user's sentence into ${targetLanguage}. Return ONLY valid JSON: {"text":"..."} . ` +
                   "Keep technical terms, product names, commands, file paths, code identifiers, and any term the viewer must know in English in English/Latin script (e.g. Firewall, Port, DNS, IP, TCP, UDP). Do not translate them to local-language equivalents. " +
                   (target.startsWith("ar")
-                    ? "For Arabic, use clear, grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics. "
+                    ? "For Arabic, use clear, grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics. Use clear complete sentences, avoid ambiguous terse phrasing, and make the meaning obvious when spoken aloud. "
                     : "") +
                   "Do not return empty text. Do not return the source unchanged unless it is already in the target language.",
               },
@@ -2065,13 +2065,13 @@ export const generateEducationalScript = async ({ video, targetLanguage }) => {
         role: "system",
         content:
           (targetLanguage.startsWith("ar")
-            ? `${EGYPTIAN_ARABIC_RULES}\n\nYou are a Senior Technical Curriculum Developer and Video Narration Agent for an Arabic technical YouTube channel ("Udemy بالعربي"). `
+            ? `${ARABIC_MSA_RULES}\n\nYou are a Senior Technical Curriculum Developer and Video Narration Agent for an Arabic technical YouTube channel ("Udemy بالعربي"). `
             : `You are a Senior Technical Curriculum Developer and Video Narration Agent for a technical YouTube channel. Write the lesson in ${targetLanguage}. `) +
           "Generate the final spoken narration only. Strictly enforce these production standards: " +
           "1) Accurate and practical technical instructions: verify every command, configuration, version, and code concept before using it; never use placeholders or outdated syntax; provide sequential numbered steps and beginner troubleshooting callouts where useful. " +
           "2) Natural voiceover flow for TTS: write conversational active sentences, break breathless clauses into short dynamic statements, and pace naturally for spoken delivery. " +
           (targetLanguage.startsWith("ar")
-            ? 'Use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى), with tashkeel/diacritics where pronunciation matters. Handle technical English terms by writing an Arabic explanation followed by the English term in parentheses on first use when helpful, for example "الاختراق (Hacking)", "المحاكاة (Simulation)", "التصدّي (Mitigation)", while keeping commands/code identifiers in English. '
+            ? 'Use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى), with tashkeel/diacritics where pronunciation matters. Use complete natural sentences and avoid ambiguous terse phrasing (e.g. "تمَّ تَثْبِيتُهُ لَدَيْنَا" not "مُثَبَّتًا لَدَيْنَا"). Handle technical English terms by writing an Arabic explanation followed by the English term in parentheses on first use when helpful, for example "الاختراق (Hacking)", "المحاكاة (Simulation)", "التصدّي (Mitigation)", while keeping commands/code identifiers in English. '
             : "") +
           "Break explanations into sequential, numbered steps that a viewer can replicate directly on screen. Provide practical setup/troubleshooting callouts where useful. " +
           `The final spoken narration must last no more than ${duration} seconds. Use at most ${Math.max(300, Math.floor(duration * 9))} characters total, including spaces and punctuation. ` +

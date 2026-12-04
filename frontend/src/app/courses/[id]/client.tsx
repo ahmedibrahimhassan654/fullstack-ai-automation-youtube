@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -12,7 +13,6 @@ import {
   ListVideo,
   Loader2,
   PlayCircle,
-  Plus,
   Radio,
   RefreshCw,
   Trash2,
@@ -63,6 +63,7 @@ type Course = {
   channelTitle?: string | null;
   channelLanguage?: string | null;
   playlistId?: string | null;
+  youtubePlaylistId?: string | null;
   playlistTitle?: string | null;
   thumbnailUrl?: string | null;
   status?: string;
@@ -82,7 +83,12 @@ type VideoRow = {
   title: string;
   status: string;
   dubs?: { language: string; voice?: string; url?: string }[];
-  lessonVideos?: { language: string; source?: string; youtubeVideoId?: string | null; youtubeUrl?: string | null }[];
+  lessonVideos?: {
+    language: string;
+    source?: string;
+    youtubeVideoId?: string | null;
+    youtubeUrl?: string | null;
+  }[];
   translations?: { language: string }[];
 };
 
@@ -90,7 +96,10 @@ type CourseSummary = {
   _id: string;
   title: string;
   language?: string;
-  videos?: { video?: { _id: string } | string | null; videoId?: string | null }[];
+  videos?: {
+    video?: { _id: string } | string | null;
+    videoId?: string | null;
+  }[];
 };
 
 type YouTubeLesson = {
@@ -107,7 +116,11 @@ type YouTubeLesson = {
   inPlaylist: boolean;
   playlistPosition: number | null;
   duplicates: { videoId: string; title: string; publishedAt: string | null }[];
-  playlistItemDuplicates: { playlistItemId: string; videoId: string; position: number }[];
+  playlistItemDuplicates: {
+    playlistItemId: string;
+    videoId: string;
+    position: number;
+  }[];
 };
 
 type YouTubeState = {
@@ -119,7 +132,11 @@ type YouTubeState = {
     playlistUrl: string | null;
   };
   lessons: YouTubeLesson[];
-  unmatchedPlaylistItems: { videoId: string; title: string; position: number }[];
+  unmatchedPlaylistItems: {
+    videoId: string;
+    title: string;
+    position: number;
+  }[];
   summary: {
     lessons: number;
     published: number;
@@ -148,16 +165,17 @@ export default function CourseDetailClient({
   const toast = useToast();
 
   const [course, setCourse] = useState<Course | null>(initialCourse);
-  const [allVideos, setAllVideos] = useState<VideoRow[]>([]);
-  const [allCourses, setAllCourses] = useState<CourseSummary[]>([]);
-  const [lessonCourseFilter, setLessonCourseFilter] = useState<string>("all");
+  const [, setAllVideos] = useState<VideoRow[]>([]);
+  const [, setAllCourses] = useState<CourseSummary[]>([]);
+
   const [title, setTitle] = useState(initialCourse?.title || "");
-  const [description, setDescription] = useState(initialCourse?.description || "");
+  const [description, setDescription] = useState(
+    initialCourse?.description || "",
+  );
   const [language, setLanguage] = useState(initialCourse?.language || "en");
   const [loading, setLoading] = useState(!initialCourse);
   const [saving, setSaving] = useState(false);
   const [dubbing, setDubbing] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [dubProgress, setDubProgress] = useState<
     Record<string, { status: string; progress: number; error?: string | null }>
@@ -168,7 +186,14 @@ export default function CourseDetailClient({
     video: File;
     subtitle: File | null;
     baseName: string;
-    status: "pending" | "uploading" | "subtitle" | "processing" | "adding" | "done" | "error";
+    status:
+      | "pending"
+      | "uploading"
+      | "subtitle"
+      | "processing"
+      | "adding"
+      | "done"
+      | "error";
     message?: string;
     videoId?: string;
   };
@@ -177,7 +202,12 @@ export default function CourseDetailClient({
   const [stagingUploading, setStagingUploading] = useState(false);
   const [stagingOverall, setStagingOverall] = useState("");
 
-  type CompilationItem = { videoId: string; order: number; title: string; durationSeconds?: number };
+  type CompilationItem = {
+    videoId: string;
+    order: number;
+    title: string;
+    durationSeconds?: number;
+  };
   type Compilation = {
     _id: string;
     title?: string;
@@ -196,6 +226,8 @@ export default function CourseDetailClient({
     youtubeUrl?: string | null;
     youtubeVisibility?: string | null;
     createdAt?: string;
+    startedAt?: string | null;
+    completedAt?: string | null;
   };
   const [compilations, setCompilations] = useState<Compilation[]>([]);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -204,9 +236,18 @@ export default function CourseDetailClient({
   const [mergeVoice, setMergeVoice] = useState("");
   const [mergeTitle, setMergeTitle] = useState("");
   const [mergeCreating, setMergeCreating] = useState(false);
-  const [mergeVoices, setMergeVoices] = useState<{ name: string; label?: string }[]>([]);
+  const [mergeVoices, setMergeVoices] = useState<
+    { name: string; label?: string }[]
+  >([]);
   const [publishComp, setPublishComp] = useState<Compilation | null>(null);
-  const [publishCompForm, setPublishCompForm] = useState({ title: "", description: "", tags: "", visibility: "private", playlistId: "", channelId: "" });
+  const [publishCompForm, setPublishCompForm] = useState({
+    title: "",
+    description: "",
+    tags: "",
+    visibility: "private",
+    playlistId: "",
+    channelId: "",
+  });
   const [publishingComp, setPublishingComp] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
   const [youtube, setYoutube] = useState<YouTubeState | null>(null);
@@ -214,7 +255,7 @@ export default function CourseDetailClient({
   const [syncing, setSyncing] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const videoFilesInputRef = useRef<HTMLInputElement>(null);
   const subtitleFilesInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -244,15 +285,33 @@ export default function CourseDetailClient({
   useEffect(() => {
     // When the server already provided the course (SSR), skip the initial
     // fetch and only load the supplementary video list.
-    if (!initialCourse) load();
-    else void loadCourses();
-    api
-      .get<{ items: VideoRow[] }>("/api/videos?limit=100")
-      .then((res) => {
-        if (res.success) setAllVideos(res.data?.items || []);
+    if (!initialCourse) {
+      void (async () => {
+        const [courseRes, coursesRes] = await Promise.all([
+          api.get<{ course: Course }>(`/api/courses/${id}`),
+          api.get<{ items: CourseSummary[] }>("/api/courses"),
+        ]);
+        if (courseRes.success && courseRes.data?.course) {
+          const value = courseRes.data.course;
+          setCourse(value);
+          setTitle(value.title || "");
+          setDescription(value.description || "");
+          setLanguage(value.language || "en");
+        } else {
+          toast.error(courseRes.message || "Failed to load the course.");
+        }
+        setLoading(false);
+        if (coursesRes.success) setAllCourses(coursesRes.data?.items || []);
+      })();
+    } else {
+      void api.get<{ items: CourseSummary[] }>("/api/courses").then((res) => {
+        if (res.success) setAllCourses(res.data?.items || []);
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load, initialCourse, loadCourses]);
+    }
+    api.get<{ items: VideoRow[] }>("/api/videos?limit=100").then((res) => {
+      if (res.success) setAllVideos(res.data?.items || []);
+    });
+  }, [id, initialCourse, toast]);
 
   // The real YouTube state is read separately: it is the source of truth for
   // the published status and links shown on this page.
@@ -268,20 +327,38 @@ export default function CourseDetailClient({
   }, [id]);
 
   useEffect(() => {
-    loadYouTube();
-  }, [loadYouTube]);
+    let cancelled = false;
+    api
+      .get<{ youtube: YouTubeState }>(`/api/courses/${id}/youtube`)
+      .then((res) => {
+        if (cancelled) return;
+        setLoadingYoutube(false);
+        if (res.success && res.data?.youtube) setYoutube(res.data.youtube);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   const loadCompilations = useCallback(async () => {
-    const res = await api.get<{ items: Compilation[] }>(`/api/courses/${id}/compilations`);
+    const res = await api.get<{ items: Compilation[] }>(
+      `/api/courses/${id}/compilations`,
+    );
     if (res.success) setCompilations(res.data?.items || []);
   }, [id]);
 
   useEffect(() => {
-    void loadCompilations();
-  }, [loadCompilations]);
+    api
+      .get<{ items: Compilation[] }>(`/api/courses/${id}/compilations`)
+      .then((res) => {
+        if (res.success) setCompilations(res.data?.items || []);
+      });
+  }, [id]);
 
   useEffect(() => {
-    const hasRunning = compilations.some((c) => c.status === 'merging' || c.status === 'dubbing');
+    const hasRunning = compilations.some(
+      (c) => c.status === "merging" || c.status === "dubbing",
+    );
     if (!hasRunning) return;
     const timer = setInterval(() => {
       void loadCompilations();
@@ -301,11 +378,11 @@ export default function CourseDetailClient({
     const lang = String(mergeLanguage || "ar").split("-")[0];
     let cancelled = false;
     (async () => {
-      const res = await api.get<{ voices: Record<string, { name: string; label?: string }[]> }>(
-        `/api/videos/google-voices?language=${encodeURIComponent(lang)}`,
-      );
+      const res = await api.get<{
+        voices: Record<string, { name: string; label?: string }[]>;
+      }>(`/api/videos/google-voices?language=${encodeURIComponent(lang)}`);
       if (cancelled) return;
-      const list = res.success ? (res.data?.voices?.[lang] || []) : [];
+      const list = res.success ? res.data?.voices?.[lang] || [] : [];
       setMergeVoices(list);
       if (list.length && !list.some((v) => v.name === mergeVoice)) {
         setMergeVoice(list[0].name);
@@ -314,11 +391,15 @@ export default function CourseDetailClient({
     return () => {
       cancelled = true;
     };
-  }, [mergeOpen, mergeLanguage]);
+  }, [mergeOpen, mergeLanguage, mergeVoice]);
 
   const openMergeModal = () => {
-    const ordered = [...(course?.videos || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const ids = ordered.map((e) => String(e.video?._id || e.videoId || "")).filter(Boolean);
+    const ordered = [...(course?.videos || [])].sort(
+      (a, b) => (a.order ?? 0) - (b.order ?? 0),
+    );
+    const ids = ordered
+      .map((e) => String(e.video?._id || e.videoId || ""))
+      .filter(Boolean);
     setMergeSelectedIds(ids.slice(0, Math.min(10, ids.length)));
     setMergeLanguage(String(course?.language || "ar"));
     setMergeTitle(`${course?.title || "Course"} - Compilation`);
@@ -353,12 +434,15 @@ export default function CourseDetailClient({
       }
     }
     setMergeCreating(true);
-    const res = await api.post<{ compilation: Compilation }>(`/api/courses/${id}/compilations`, {
-      lessonVideoIds: selected,
-      language: mergeLanguage,
-      voice: mergeVoice || undefined,
-      title: mergeTitle.trim() || undefined,
-    });
+    const res = await api.post<{ compilation: Compilation }>(
+      `/api/courses/${id}/compilations`,
+      {
+        lessonVideoIds: selected,
+        language: mergeLanguage,
+        voice: mergeVoice || undefined,
+        title: mergeTitle.trim() || undefined,
+      },
+    );
     if (res.success) {
       toast.success(res.message || "تم بدء دمج/دبلجة الفيديو المجمع.");
       setMergeOpen(false);
@@ -370,9 +454,10 @@ export default function CourseDetailClient({
   };
 
   const openPublishCompilation = async (comp: Compilation) => {
-    const res = await api.get<{ compilation: Compilation; publishDefaults: { title: string; description: string; tags: string[] } }>(
-      `/api/courses/${id}/compilations/${comp._id}`,
-    );
+    const res = await api.get<{
+      compilation: Compilation;
+      publishDefaults: { title: string; description: string; tags: string[] };
+    }>(`/api/courses/${id}/compilations/${comp._id}`);
     const c = res.success ? res.data?.compilation || comp : comp;
     const d = res.data?.publishDefaults;
     setPublishComp(c);
@@ -389,15 +474,21 @@ export default function CourseDetailClient({
   const publishCompilationNow = async () => {
     if (!publishComp) return;
     setPublishingComp(true);
-    const res = await api.post<{ youtubeUrl?: string }>(`/api/courses/${id}/compilations/${publishComp._id}/publish`, {
-      title: publishCompForm.title,
-      description: publishCompForm.description,
-      tags: publishCompForm.tags.split(",").map((t) => t.trim()).filter(Boolean),
-      visibility: publishCompForm.visibility,
-      playlistId: publishCompForm.playlistId || undefined,
-      channelId: publishCompForm.channelId || undefined,
-      updateOnly: Boolean(publishComp.youtubeVideoId),
-    });
+    const res = await api.post<{ youtubeUrl?: string }>(
+      `/api/courses/${id}/compilations/${publishComp._id}/publish`,
+      {
+        title: publishCompForm.title,
+        description: publishCompForm.description,
+        tags: publishCompForm.tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        visibility: publishCompForm.visibility,
+        playlistId: publishCompForm.playlistId || undefined,
+        channelId: publishCompForm.channelId || undefined,
+        updateOnly: Boolean(publishComp.youtubeVideoId),
+      },
+    );
     if (res.success) {
       toast.success(res.message || "تم نشر الفيديو المجمع على يوتيوب.");
       setPublishComp(null);
@@ -408,15 +499,45 @@ export default function CourseDetailClient({
     setPublishingComp(false);
   };
 
+  const rerunCompilationNow = async (comp: Compilation) => {
+    if (
+      !confirm(
+        "إعادة الدمج/الدبلجة ستنشئ ناتجًا جديدًا لهذا التجميع. هل تريد المتابعة؟",
+      )
+    )
+      return;
+    const res = await api.post(
+      `/api/courses/${id}/compilations/${comp._id}/rerun`,
+      {},
+    );
+    if (res.success) {
+      toast.success(res.message || "تم بدء إعادة الدمج/الدبلجة.");
+      await loadCompilations();
+    } else {
+      toast.error(res.message || "فشل بدء إعادة التشغيل.");
+    }
+  };
+
+  const deleteCompilationNow = async (comp: Compilation) => {
+    if (!confirm("حذف هذا الفيديو المجمع؟")) return;
+    const res = await api.delete(`/api/courses/${id}/compilations/${comp._id}`);
+    if (res.success) {
+      toast.success(res.message || "تم حذف الفيديو المجمع.");
+      await loadCompilations();
+    } else {
+      toast.error(res.message || "فشل الحذف.");
+    }
+  };
+
   const hasVersion = (entry: CourseVideo, lang: string) =>
     Boolean(
       entry.video?.dubs?.some((dub) => dub.language === lang && dub.url) ||
-        entry.video?.lessonVideos?.some(
-          (lesson) =>
-            lesson.language === lang &&
-            (lesson.source || "lesson") === "lesson" &&
-            lesson.url,
-        ),
+      entry.video?.lessonVideos?.some(
+        (lesson) =>
+          lesson.language === lang &&
+          (lesson.source || "lesson") === "lesson" &&
+          lesson.url,
+      ),
     );
 
   const missing = (course?.videos || []).filter(
@@ -453,7 +574,8 @@ export default function CourseDetailClient({
     setDubbing(true);
     setDubProgress({});
 
-    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const sleep = (ms: number) =>
+      new Promise((resolve) => setTimeout(resolve, ms));
     let done = 0;
     let failed = 0;
 
@@ -469,10 +591,15 @@ export default function CourseDetailClient({
         [videoId]: { status: "processing", progress: 0 },
       }));
 
-      const startRes = await api.post<{ video?: { dubbing?: { status?: string; progress?: number; error?: string | null } } }>(
-        `/api/videos/${videoId}/dub`,
-        { language },
-      );
+      const startRes = await api.post<{
+        video?: {
+          dubbing?: {
+            status?: string;
+            progress?: number;
+            error?: string | null;
+          };
+        };
+      }>(`/api/videos/${videoId}/dub`, { language });
 
       if (!startRes.success) {
         failed += 1;
@@ -492,7 +619,12 @@ export default function CourseDetailClient({
         await sleep(4000);
         const statusRes = await api.get<{
           video?: {
-            dubbing?: { status?: string; progress?: number; error?: string | null; language?: string | null };
+            dubbing?: {
+              status?: string;
+              progress?: number;
+              error?: string | null;
+              language?: string | null;
+            };
             dubs?: { language?: string; url?: string }[];
           };
         }>(`/api/videos/${videoId}`);
@@ -500,7 +632,9 @@ export default function CourseDetailClient({
         const v = statusRes.data?.video;
         const dubbingState = v?.dubbing;
         const progress =
-          typeof dubbingState?.progress === "number" ? dubbingState.progress : 0;
+          typeof dubbingState?.progress === "number"
+            ? dubbingState.progress
+            : 0;
         const status = String(dubbingState?.status || "");
         const hasDub = (v?.dubs || []).some(
           (d) => d.language === language && d.url,
@@ -652,16 +786,6 @@ export default function CourseDetailClient({
     reader.readAsDataURL(file);
   };
 
-  const addVideo = async (videoId: string) => {
-    const res = await api.post(`/api/courses/${id}/videos`, { videoIds: [videoId] });
-    if (res.success) {
-      toast.success(res.message || "Video added.");
-      await load();
-    } else {
-      toast.error(res.message || "Failed to add the video.");
-    }
-  };
-
   const lessonBaseKey = (name: string) =>
     name
       .replace(/\.[^.]+$/, "")
@@ -671,17 +795,33 @@ export default function CourseDetailClient({
       .trim();
 
   const lessonBaseKeyLoose = (name: string) =>
-    lessonBaseKey(name).replace(/\s+(ar|en|es|fr|de|tr|pt|ru|it|zh|ja|ko|hi|ur|ara|eng|spa)$/i, "").trim();
+    lessonBaseKey(name)
+      .replace(
+        /\s+(ar|en|es|fr|de|tr|pt|ru|it|zh|ja|ko|hi|ur|ara|eng|spa)$/i,
+        "",
+      )
+      .trim();
 
   const pairSubtitlesToVideos = (videos: File[], subtitles: File[]) => {
     const used = new Set<number>();
     const findMatch = (video: File) => {
       const k1 = lessonBaseKey(video.name);
       const k2 = lessonBaseKeyLoose(video.name);
-      let idx = subtitles.findIndex((s, i) => !used.has(i) && lessonBaseKey(s.name) === k1);
-      if (idx < 0) idx = subtitles.findIndex((s, i) => !used.has(i) && lessonBaseKeyLoose(s.name) === k1);
-      if (idx < 0) idx = subtitles.findIndex((s, i) => !used.has(i) && lessonBaseKey(s.name) === k2);
-      if (idx < 0) idx = subtitles.findIndex((s, i) => !used.has(i) && lessonBaseKeyLoose(s.name) === k2);
+      let idx = subtitles.findIndex(
+        (s, i) => !used.has(i) && lessonBaseKey(s.name) === k1,
+      );
+      if (idx < 0)
+        idx = subtitles.findIndex(
+          (s, i) => !used.has(i) && lessonBaseKeyLoose(s.name) === k1,
+        );
+      if (idx < 0)
+        idx = subtitles.findIndex(
+          (s, i) => !used.has(i) && lessonBaseKey(s.name) === k2,
+        );
+      if (idx < 0)
+        idx = subtitles.findIndex(
+          (s, i) => !used.has(i) && lessonBaseKeyLoose(s.name) === k2,
+        );
       if (idx >= 0) used.add(idx);
       return idx >= 0 ? subtitles[idx] : null;
     };
@@ -724,7 +864,9 @@ export default function CourseDetailClient({
   };
 
   const setStagedLessonState = (key: string, patch: Partial<StagedLesson>) => {
-    setStagedLessons((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+    setStagedLessons((prev) =>
+      prev.map((l) => (l.key === key ? { ...l, ...patch } : l)),
+    );
   };
 
   const uploadStagedLessons = async () => {
@@ -736,10 +878,15 @@ export default function CourseDetailClient({
 
     for (let i = 0; i < stagedLessons.length; i++) {
       const item = stagedLessons[i];
-      setStagingOverall(`درس ${i + 1} من ${stagedLessons.length}: ${item.baseName}`);
+      setStagingOverall(
+        `درس ${i + 1} من ${stagedLessons.length}: ${item.baseName}`,
+      );
       setUploadProgress(Math.round((i / stagedLessons.length) * 100));
       try {
-        setStagedLessonState(item.key, { status: "uploading", message: "جارٍ رفع الفيديو..." });
+        setStagedLessonState(item.key, {
+          status: "uploading",
+          message: "جارٍ رفع الفيديو...",
+        });
         const formData = new FormData();
         formData.append("video", item.video);
         formData.append("title", item.baseName || item.video.name);
@@ -751,7 +898,10 @@ export default function CourseDetailClient({
         const res = await api.upload<{ video: { _id: string } }>(
           "/api/videos/upload",
           formData,
-          (p) => setUploadProgress(Math.round(((i + p / 100) / stagedLessons.length) * 100)),
+          (p) =>
+            setUploadProgress(
+              Math.round(((i + p / 100) / stagedLessons.length) * 100),
+            ),
         );
         if (!res.success || !res.data?.video?._id) {
           throw new Error(res.message || "فشل رفع الفيديو");
@@ -759,17 +909,28 @@ export default function CourseDetailClient({
         const videoId = res.data.video._id;
 
         if (item.subtitle) {
-          setStagedLessonState(item.key, { status: "subtitle", message: "جارٍ رفع ملف الترجمة...", videoId });
+          setStagedLessonState(item.key, {
+            status: "subtitle",
+            message: "جارٍ رفع ملف الترجمة...",
+            videoId,
+          });
           const fd = new FormData();
           fd.append("file", item.subtitle);
           fd.append("language", newLessonLanguage);
-          const imp = await api.upload(`/api/videos/${videoId}/transcript/import`, fd);
+          const imp = await api.upload(
+            `/api/videos/${videoId}/transcript/import`,
+            fd,
+          );
           if (!imp.success) {
             throw new Error(imp.message || "فشل رفع ملف الترجمة");
           }
         }
 
-        setStagedLessonState(item.key, { status: "processing", message: "جارٍ بدء المعالجة...", videoId });
+        setStagedLessonState(item.key, {
+          status: "processing",
+          message: "جارٍ بدء المعالجة...",
+          videoId,
+        });
         try {
           await api.post(`/api/videos/${videoId}/process`);
         } catch {
@@ -777,7 +938,13 @@ export default function CourseDetailClient({
         }
 
         createdIds.push(videoId);
-        setStagedLessonState(item.key, { status: "done", message: item.subtitle ? "تم الرفع وربط ملف الترجمة" : "تم رفع الفيديو (بدون ملف ترجمة)", videoId });
+        setStagedLessonState(item.key, {
+          status: "done",
+          message: item.subtitle
+            ? "تم الرفع وربط ملف الترجمة"
+            : "تم رفع الفيديو (بدون ملف ترجمة)",
+          videoId,
+        });
       } catch (e) {
         failed += 1;
         const msg = e instanceof Error ? e.message : "حدث خطأ";
@@ -788,11 +955,31 @@ export default function CourseDetailClient({
 
     if (createdIds.length) {
       setStagingOverall("جارٍ إضافة الدروس للكورس بالترتيب...");
-      setStagedLessons((prev) => prev.map((l) => (createdIds.includes(l.videoId || "") && l.status === "done" ? { ...l, status: "adding", message: "جارٍ الإضافة للكورس..." } : l)));
-      const added = await api.post(`/api/courses/${id}/videos`, { videoIds: createdIds });
+      setStagedLessons((prev) =>
+        prev.map((l) =>
+          createdIds.includes(l.videoId || "") && l.status === "done"
+            ? { ...l, status: "adding", message: "جارٍ الإضافة للكورس..." }
+            : l,
+        ),
+      );
+      const added = await api.post(`/api/courses/${id}/videos`, {
+        videoIds: createdIds,
+      });
       if (added.success) {
         toast.success(`تمت إضافة ${createdIds.length} درس للكورس بالترتيب.`);
-        setStagedLessons((prev) => prev.map((l) => (createdIds.includes(l.videoId || "") ? { ...l, status: "done", message: l.subtitle ? "تم الرفع والإضافة مع ملف الترجمة" : "تم الرفع والإضافة" } : l)));
+        setStagedLessons((prev) =>
+          prev.map((l) =>
+            createdIds.includes(l.videoId || "")
+              ? {
+                  ...l,
+                  status: "done",
+                  message: l.subtitle
+                    ? "تم الرفع والإضافة مع ملف الترجمة"
+                    : "تم الرفع والإضافة",
+                }
+              : l,
+          ),
+        );
       } else {
         toast.error(added.message || "تم رفع الدروس لكن فشلت إضافتها للكورس.");
       }
@@ -802,11 +989,6 @@ export default function CourseDetailClient({
     setStagingOverall(failed ? `اكتمل مع أخطاء (${failed})` : "اكتمل");
     setStagingUploading(false);
     await load();
-  };
-
-  /** Kept for backward-compat if referenced; use staged upload UI instead. */
-  const uploadLesson = async (_file?: File | null) => {
-    toast.error("اختر ملفات الفيديو وملفات الترجمة من قسم الرفع المتعدد ثم اضغط رفع.");
   };
 
   const removeVideo = async (
@@ -848,7 +1030,9 @@ export default function CourseDetailClient({
     if (target < 0 || target >= ids.length) return;
     [ids[index], ids[target]] = [ids[target], ids[index]];
 
-    const res = await api.put(`/api/courses/${id}/videos/order`, { videoIds: ids });
+    const res = await api.put(`/api/courses/${id}/videos/order`, {
+      videoIds: ids,
+    });
     if (res.success) {
       await load();
     } else {
@@ -868,7 +1052,9 @@ export default function CourseDetailClient({
     let toIndex = to;
     if (from < to) toIndex = to - 1;
     next.splice(toIndex, 0, moved);
-    const res = await api.put(`/api/courses/${id}/videos/order`, { videoIds: next });
+    const res = await api.put(`/api/courses/${id}/videos/order`, {
+      videoIds: next,
+    });
     if (res.success) {
       await load();
     } else {
@@ -888,32 +1074,6 @@ export default function CourseDetailClient({
     }
   };
 
-  const inCourse = new Set(
-    (course?.videos || []).map((entry) => entry.video?._id).filter(Boolean) as string[],
-  );
-  const videoToCourses = (() => {
-    const map = new Map<string, CourseSummary[]>();
-    for (const c of allCourses) {
-      for (const entry of c.videos || []) {
-        const vid =
-          typeof entry.video === "string"
-            ? entry.video
-            : entry.video?._id || entry.videoId || null;
-        if (!vid) continue;
-        const list = map.get(String(vid)) || [];
-        if (!list.some((x) => x._id === c._id)) list.push(c);
-        map.set(String(vid), list);
-      }
-    }
-    return map;
-  })();
-  const available = allVideos.filter((video) => {
-    if (inCourse.has(video._id)) return false;
-    if (lessonCourseFilter === "all") return true;
-    const owners = videoToCourses.get(video._id) || [];
-    if (lessonCourseFilter === "none") return owners.length === 0;
-    return owners.some((c) => c._id === lessonCourseFilter);
-  });
   const publishing = course?.publishing;
   const isPublishing = publishing?.status === "processing";
   const ytByVideo = new Map(
@@ -1029,7 +1189,9 @@ export default function CourseDetailClient({
                       Publish course to YouTube
                     </Button>
                     <Badge
-                      variant={course.status === "published" ? "default" : "secondary"}
+                      variant={
+                        course.status === "published" ? "default" : "secondary"
+                      }
                       className="ml-auto"
                     >
                       {course.status === "published" ? "Published" : "Draft"}
@@ -1063,15 +1225,17 @@ export default function CourseDetailClient({
                     <>
                       <div className="flex flex-wrap items-center gap-2 text-sm">
                         <Badge>
-                          {youtube.summary.published} of {youtube.summary.lessons}{" "}
-                          published
+                          {youtube.summary.published} of{" "}
+                          {youtube.summary.lessons} published
                         </Badge>
                         <Badge variant="outline">
                           {youtube.summary.inPlaylist} in the playlist
                         </Badge>
                         <Badge
                           variant={
-                            youtube.summary.duplicates ? "destructive" : "secondary"
+                            youtube.summary.duplicates
+                              ? "destructive"
+                              : "secondary"
                           }
                         >
                           {youtube.summary.duplicates} duplicate
@@ -1119,7 +1283,10 @@ export default function CourseDetailClient({
                                   Watch on YouTube
                                 </a>
                               ) : (
-                                <Badge variant="secondary" className="text-[10px]">
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[10px]"
+                                >
                                   not on YouTube
                                 </Badge>
                               )}
@@ -1135,7 +1302,9 @@ export default function CourseDetailClient({
                                   : "not in the playlist"}
                                 {lesson.duplicates.length
                                   ? ` · ${lesson.duplicates.length} older copy${
-                                      lesson.duplicates.length === 1 ? "" : "ies"
+                                      lesson.duplicates.length === 1
+                                        ? ""
+                                        : "ies"
                                     }`
                                   : ""}
                               </p>
@@ -1185,47 +1354,152 @@ export default function CourseDetailClient({
                 <CardHeader>
                   <CardTitle>دمج دروس في فيديو واحد (Compilation)</CardTitle>
                   <CardDescription>
-                    اختر دروسًا متتالية من الكورس، اختر صوت الدبلجة، وسيتم دمجها ودبلجتها في فيديو واحد طويل ثم يمكنك نشره مرة واحدة على يوتيوب مع Chapters.
+                    اختر دروسًا متتالية من الكورس، اختر صوت الدبلجة، وسيتم دمجها
+                    ودبلجتها في فيديو واحد طويل ثم يمكنك نشره مرة واحدة على
+                    يوتيوب مع Chapters.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" onClick={openMergeModal}>دمج دروس مختارة</Button>
-                    <Button type="button" variant="outline" onClick={() => void loadCompilations()}>تحديث</Button>
+                    <Button type="button" onClick={openMergeModal}>
+                      دمج دروس مختارة
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void loadCompilations()}
+                    >
+                      تحديث
+                    </Button>
                   </div>
 
                   {compilations.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">لا يوجد فيديوهات مجمعة بعد.</p>
+                    <p className="text-sm text-muted-foreground">
+                      لا يوجد فيديوهات مجمعة بعد.
+                    </p>
                   ) : (
                     <div className="space-y-3">
                       {compilations.map((comp) => (
-                        <div key={comp._id} className="rounded-md border p-3 space-y-2">
+                        <div
+                          key={comp._id}
+                          className="rounded-md border p-3 space-y-2"
+                        >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <p className="font-medium">{comp.title || "Compilation"}</p>
+                              <p className="font-medium">
+                                {comp.title || "Compilation"}
+                              </p>
                               <p className="text-xs text-muted-foreground">
-                                {languageLabel(comp.language || "ar")} • {comp.durationSeconds ? `${Math.round((comp.durationSeconds || 0) / 60)} min` : ""}
-                                {comp.items?.length ? ` • ${comp.items.length} lessons` : ""}
+                                {languageLabel(comp.language || "ar")} •{" "}
+                                {comp.durationSeconds
+                                  ? `${Math.round((comp.durationSeconds || 0) / 60)} min`
+                                  : ""}
+                                {comp.items?.length
+                                  ? ` • ${comp.items.length} lessons`
+                                  : ""}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                أنشئ:{" "}
+                                {comp.createdAt
+                                  ? new Date(comp.createdAt).toLocaleString()
+                                  : "-"}
+                                {comp.completedAt
+                                  ? ` • اكتمل: ${new Date(comp.completedAt).toLocaleString()}`
+                                  : ""}
                               </p>
                             </div>
-                            <Badge variant={comp.status === "completed" ? "default" : comp.status === "failed" ? "destructive" : "secondary"}>
+                            <Badge
+                              variant={
+                                comp.status === "completed"
+                                  ? "default"
+                                  : comp.status === "failed"
+                                    ? "destructive"
+                                    : "secondary"
+                              }
+                            >
                               {comp.status} {comp.progress ?? 0}%
                             </Badge>
                           </div>
-                          {(comp.status === "merging" || comp.status === "dubbing") && <Progress value={comp.progress || 0} />}
-                          {comp.error ? <p className="text-xs text-destructive">{comp.error}</p> : null}
-                          {Array.isArray(comp.chapters) && comp.chapters.length > 0 && (
-                            <div className="text-xs text-muted-foreground">
-                              <span className="font-medium">Chapters: </span>
-                              {comp.chapters.slice(0, 4).map((c) => `${c.time} ${c.title}`).join(" • ")}
-                              {comp.chapters.length > 4 ? " ..." : ""}
-                            </div>
+                          {(comp.status === "merging" ||
+                            comp.status === "dubbing") && (
+                            <Progress value={comp.progress || 0} />
                           )}
+                          {comp.error ? (
+                            <p className="text-xs text-destructive">
+                              {comp.error}
+                            </p>
+                          ) : null}
+                          {Array.isArray(comp.chapters) &&
+                            comp.chapters.length > 0 && (
+                              <div className="text-xs text-muted-foreground">
+                                <span className="font-medium">Chapters: </span>
+                                {comp.chapters
+                                  .slice(0, 4)
+                                  .map((c) => `${c.time} ${c.title}`)
+                                  .join(" • ")}
+                                {comp.chapters.length > 4 ? " ..." : ""}
+                              </div>
+                            )}
                           <div className="flex flex-wrap gap-2">
-                            {comp.outputUrl ? <a className={buttonVariants({ variant: "outline", size: "sm" })} href={comp.outputUrl} target="_blank" rel="noreferrer">فتح الفيديو</a> : null}
-                            {comp.youtubeUrl ? <a className={buttonVariants({ variant: "outline", size: "sm" })} href={comp.youtubeUrl} target="_blank" rel="noreferrer">YouTube</a> : null}
-                            <Button type="button" size="sm" disabled={comp.status !== "completed"} onClick={() => void openPublishCompilation(comp)}>
-                              {comp.youtubeVideoId ? "تحديث/نشر" : "نشر على يوتيوب"}
+                            {comp.outputUrl ? (
+                              <a
+                                className={buttonVariants({
+                                  variant: "outline",
+                                  size: "sm",
+                                })}
+                                href={comp.outputUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                فتح الفيديو النهائي
+                              </a>
+                            ) : null}
+                            {comp.youtubeUrl ? (
+                              <a
+                                className={buttonVariants({
+                                  variant: "outline",
+                                  size: "sm",
+                                })}
+                                href={comp.youtubeUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                YouTube
+                              </a>
+                            ) : null}
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={comp.status !== "completed"}
+                              onClick={() => void openPublishCompilation(comp)}
+                            >
+                              {comp.youtubeVideoId
+                                ? "تحديث/نشر"
+                                : "نشر على يوتيوب"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={
+                                comp.status === "merging" ||
+                                comp.status === "dubbing"
+                              }
+                              onClick={() => void rerunCompilationNow(comp)}
+                            >
+                              إعادة الدمج/الدبلجة
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={
+                                comp.status === "merging" ||
+                                comp.status === "dubbing"
+                              }
+                              onClick={() => void deleteCompilationNow(comp)}
+                            >
+                              حذف
                             </Button>
                           </div>
                         </div>
@@ -1237,50 +1511,115 @@ export default function CourseDetailClient({
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
                       <div className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-lg bg-background p-4 space-y-4">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-lg font-semibold">دمج دروس متتالية ودبلجتها</h3>
-                          <Button variant="ghost" onClick={() => setMergeOpen(false)}>إغلاق</Button>
+                          <h3 className="text-lg font-semibold">
+                            دمج دروس متتالية ودبلجتها
+                          </h3>
+                          <Button
+                            variant="ghost"
+                            onClick={() => setMergeOpen(false)}
+                          >
+                            إغلاق
+                          </Button>
                         </div>
                         <div className="grid gap-3 md:grid-cols-2">
                           <div className="space-y-1.5">
                             <Label>عنوان الفيديو المجمع</Label>
-                            <Input value={mergeTitle} onChange={(e) => setMergeTitle(e.target.value)} />
+                            <Input
+                              value={mergeTitle}
+                              onChange={(e) => setMergeTitle(e.target.value)}
+                            />
                           </div>
                           <div className="space-y-1.5">
                             <Label>لغة الدبلجة</Label>
-                            <select className={fieldClass} value={mergeLanguage} onChange={(e) => setMergeLanguage(e.target.value)}>
-                              {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+                            <select
+                              className={fieldClass}
+                              value={mergeLanguage}
+                              onChange={(e) => setMergeLanguage(e.target.value)}
+                            >
+                              {LANGUAGES.map((l) => (
+                                <option key={l.code} value={l.code}>
+                                  {l.label}
+                                </option>
+                              ))}
                             </select>
                           </div>
                           <div className="space-y-1.5 md:col-span-2">
                             <Label>الصوت</Label>
-                            <select className={fieldClass} value={mergeVoice} onChange={(e) => setMergeVoice(e.target.value)}>
+                            <select
+                              className={fieldClass}
+                              value={mergeVoice}
+                              onChange={(e) => setMergeVoice(e.target.value)}
+                            >
                               <option value="">الصوت الافتراضي</option>
-                              {mergeVoices.map((v) => <option key={v.name} value={v.name}>{v.label || v.name}</option>)}
+                              {mergeVoices.map((v) => (
+                                <option key={v.name} value={v.name}>
+                                  {v.label || v.name}
+                                </option>
+                              ))}
                             </select>
                           </div>
                         </div>
                         <div className="space-y-2">
                           <Label>اختر الدروس المتتالية بالترتيب</Label>
                           <div className="max-h-72 overflow-auto rounded-md border">
-                            {(course?.videos || []).slice().sort((a,b)=>(a.order??0)-(b.order??0)).map((entry, idx) => {
-                              const vid = String(entry.video?._id || entry.videoId || "");
-                              const checked = mergeSelectedIds.includes(vid);
-                              return (
-                                <label key={`${vid}-${idx}`} className="flex items-center gap-2 border-b px-3 py-2 text-sm last:border-b-0">
-                                  <input type="checkbox" checked={checked} onChange={() => toggleMergeLesson(vid)} />
-                                  <span className="w-8 text-muted-foreground">{idx + 1}</span>
-                                  <span className="flex-1">{entry.video?.title || vid || `Lesson ${idx+1}`}</span>
-                                  <span className="text-xs text-muted-foreground">{entry.video?.status || ""}</span>
-                                </label>
-                              );
-                            })}
+                            {(course?.videos || [])
+                              .slice()
+                              .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+                              .map((entry, idx) => {
+                                const vid = String(
+                                  entry.video?._id || entry.videoId || "",
+                                );
+                                const checked = mergeSelectedIds.includes(vid);
+                                return (
+                                  <label
+                                    key={`${vid}-${idx}`}
+                                    className="flex items-center gap-2 border-b px-3 py-2 text-sm last:border-b-0"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleMergeLesson(vid)}
+                                    />
+                                    <span className="w-8 text-muted-foreground">
+                                      {idx + 1}
+                                    </span>
+                                    <span className="flex-1">
+                                      {entry.video?.title ||
+                                        vid ||
+                                        `Lesson ${idx + 1}`}
+                                    </span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {entry.video?.status || ""}
+                                    </span>
+                                  </label>
+                                );
+                              })}
                           </div>
-                          <p className="text-xs text-muted-foreground">سيتم دمج الدروس المختارة بالترتيب. يجب أن تكون متتالية. كل درس يجب أن يحتوي على transcript segments / ملف ترجمة مرفوع.</p>
+                          <p className="text-xs text-muted-foreground">
+                            سيتم دمج الدروس المختارة بالترتيب. يجب أن تكون
+                            متتالية. كل درس يجب أن يحتوي على transcript segments
+                            / ملف ترجمة مرفوع.
+                          </p>
                         </div>
                         <div className="flex justify-end gap-2">
-                          <Button variant="outline" onClick={() => setMergeOpen(false)}>إلغاء</Button>
-                          <Button onClick={() => void createMergeCompilation()} disabled={mergeCreating}>
-                            {mergeCreating ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />جاري البدء...</> : "ابدأ الدمج والدبلجة"}
+                          <Button
+                            variant="outline"
+                            onClick={() => setMergeOpen(false)}
+                          >
+                            إلغاء
+                          </Button>
+                          <Button
+                            onClick={() => void createMergeCompilation()}
+                            disabled={mergeCreating}
+                          >
+                            {mergeCreating ? (
+                              <>
+                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                جاري البدء...
+                              </>
+                            ) : (
+                              "ابدأ الدمج والدبلجة"
+                            )}
                           </Button>
                         </div>
                       </div>
@@ -1291,24 +1630,133 @@ export default function CourseDetailClient({
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
                       <div className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-lg bg-background p-4 space-y-4">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-lg font-semibold">نشر الفيديو المجمع على يوتيوب</h3>
-                          <Button variant="ghost" onClick={() => setPublishComp(null)}>إغلاق</Button>
+                          <h3 className="text-lg font-semibold">
+                            نشر الفيديو المجمع على يوتيوب
+                          </h3>
+                          <Button
+                            variant="ghost"
+                            onClick={() => setPublishComp(null)}
+                          >
+                            إغلاق
+                          </Button>
                         </div>
                         <div className="space-y-3">
-                          <div className="space-y-1.5"><Label>العنوان</Label><Input value={publishCompForm.title} onChange={(e)=>setPublishCompForm(p=>({...p,title:e.target.value}))} /></div>
-                          <div className="space-y-1.5"><Label>الوصف (يتضمن Chapters بالدقائق)</Label><textarea className="min-h-[180px] w-full rounded-md border p-2 text-sm" value={publishCompForm.description} onChange={(e)=>setPublishCompForm(p=>({...p,description:e.target.value}))} /></div>
-                          <div className="space-y-1.5"><Label>Tags (comma separated)</Label><Input value={publishCompForm.tags} onChange={(e)=>setPublishCompForm(p=>({...p,tags:e.target.value}))} /></div>
-                          <div className="grid gap-3 md:grid-cols-3">
-                            <div className="space-y-1.5"><Label>Visibility</Label><select className={fieldClass} value={publishCompForm.visibility} onChange={(e)=>setPublishCompForm(p=>({...p,visibility:e.target.value}))}><option value="private">private</option><option value="unlisted">unlisted</option><option value="public">public</option></select></div>
-                            <div className="space-y-1.5"><Label>Channel ID</Label><Input value={publishCompForm.channelId} onChange={(e)=>setPublishCompForm(p=>({...p,channelId:e.target.value}))} /></div>
-                            <div className="space-y-1.5"><Label>Playlist ID</Label><Input value={publishCompForm.playlistId} onChange={(e)=>setPublishCompForm(p=>({...p,playlistId:e.target.value}))} /></div>
+                          <div className="space-y-1.5">
+                            <Label>العنوان</Label>
+                            <Input
+                              value={publishCompForm.title}
+                              onChange={(e) =>
+                                setPublishCompForm((p) => ({
+                                  ...p,
+                                  title: e.target.value,
+                                }))
+                              }
+                            />
                           </div>
-                          {publishComp.youtubeUrl ? <p className="text-xs text-muted-foreground">الفيديو منشور مسبقًا: <a href={publishComp.youtubeUrl} target="_blank" rel="noreferrer" className="underline">{publishComp.youtubeUrl}</a> - سيتم تحديث البيانات إذا اخترت النشر.</p> : null}
+                          <div className="space-y-1.5">
+                            <Label>الوصف (يتضمن Chapters بالدقائق)</Label>
+                            <textarea
+                              className="min-h-45 w-full rounded-md border p-2 text-sm"
+                              value={publishCompForm.description}
+                              onChange={(e) =>
+                                setPublishCompForm((p) => ({
+                                  ...p,
+                                  description: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label>Tags (comma separated)</Label>
+                            <Input
+                              value={publishCompForm.tags}
+                              onChange={(e) =>
+                                setPublishCompForm((p) => ({
+                                  ...p,
+                                  tags: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="grid gap-3 md:grid-cols-3">
+                            <div className="space-y-1.5">
+                              <Label>Visibility</Label>
+                              <select
+                                className={fieldClass}
+                                value={publishCompForm.visibility}
+                                onChange={(e) =>
+                                  setPublishCompForm((p) => ({
+                                    ...p,
+                                    visibility: e.target.value,
+                                  }))
+                                }
+                              >
+                                <option value="private">private</option>
+                                <option value="unlisted">unlisted</option>
+                                <option value="public">public</option>
+                              </select>
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label>Channel ID</Label>
+                              <Input
+                                value={publishCompForm.channelId}
+                                onChange={(e) =>
+                                  setPublishCompForm((p) => ({
+                                    ...p,
+                                    channelId: e.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label>Playlist ID</Label>
+                              <Input
+                                value={publishCompForm.playlistId}
+                                onChange={(e) =>
+                                  setPublishCompForm((p) => ({
+                                    ...p,
+                                    playlistId: e.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                          </div>
+                          {publishComp.youtubeUrl ? (
+                            <p className="text-xs text-muted-foreground">
+                              الفيديو منشور مسبقًا:{" "}
+                              <a
+                                href={publishComp.youtubeUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline"
+                              >
+                                {publishComp.youtubeUrl}
+                              </a>{" "}
+                              - سيتم تحديث البيانات إذا اخترت النشر.
+                            </p>
+                          ) : null}
                         </div>
                         <div className="flex justify-end gap-2">
-                          <Button variant="outline" onClick={() => setPublishComp(null)}>إلغاء</Button>
-                          <Button onClick={() => void publishCompilationNow()} disabled={publishingComp}>
-                            {publishingComp ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />جاري النشر...</> : (publishComp.youtubeVideoId ? "تحديث على يوتيوب" : "نشر على يوتيوب")}
+                          <Button
+                            variant="outline"
+                            onClick={() => setPublishComp(null)}
+                          >
+                            إلغاء
+                          </Button>
+                          <Button
+                            onClick={() => void publishCompilationNow()}
+                            disabled={publishingComp}
+                          >
+                            {publishingComp ? (
+                              <>
+                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                جاري النشر...
+                              </>
+                            ) : publishComp.youtubeVideoId ? (
+                              "تحديث على يوتيوب"
+                            ) : (
+                              "نشر على يوتيوب"
+                            )}
                           </Button>
                         </div>
                       </div>
@@ -1329,12 +1777,13 @@ export default function CourseDetailClient({
                     <div className="space-y-1.5">
                       <Label htmlFor="courseImage">Course image</Label>
                       <div className="flex items-start gap-3">
-                        <div className="flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted">
+                        <div className="relative flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted">
                           {course.thumbnailUrl ? (
-                            <img
+                            <Image
+                              fill
                               src={course.thumbnailUrl}
                               alt="Course image"
-                              className="size-full object-cover"
+                              className="object-cover"
                             />
                           ) : (
                             <ImageIcon className="size-6 text-muted-foreground" />
@@ -1417,7 +1866,9 @@ export default function CourseDetailClient({
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div className="space-y-1.5">
-                        <Label htmlFor="newLessonLanguage">Spoken language of the videos</Label>
+                        <Label htmlFor="newLessonLanguage">
+                          Spoken language of the videos
+                        </Label>
                         <select
                           id="newLessonLanguage"
                           value={newLessonLanguage}
@@ -1433,7 +1884,9 @@ export default function CourseDetailClient({
                         </select>
                       </div>
                       <div className="space-y-1.5">
-                        <Label htmlFor="newLessonVideos">Video files (multiple, in order)</Label>
+                        <Label htmlFor="newLessonVideos">
+                          Video files (multiple, in order)
+                        </Label>
                         <input
                           ref={videoFilesInputRef}
                           id="newLessonVideos"
@@ -1449,7 +1902,10 @@ export default function CourseDetailClient({
                         </p>
                       </div>
                       <div className="space-y-1.5 sm:col-span-2">
-                        <Label htmlFor="newLessonSubtitles">Translation/subtitle files (.srt/.vtt) — paired by file name</Label>
+                        <Label htmlFor="newLessonSubtitles">
+                          Translation/subtitle files (.srt/.vtt) — paired by
+                          file name
+                        </Label>
                         <input
                           ref={subtitleFilesInputRef}
                           id="newLessonSubtitles"
@@ -1457,11 +1913,15 @@ export default function CourseDetailClient({
                           accept=".srt,.vtt,text/vtt,application/x-subrip"
                           multiple
                           disabled={stagingUploading}
-                          onChange={(e) => onSelectLessonSubtitles(e.target.files)}
+                          onChange={(e) =>
+                            onSelectLessonSubtitles(e.target.files)
+                          }
                           className="block w-full text-xs text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:font-medium file:text-secondary-foreground hover:file:bg-secondary/80 disabled:opacity-50"
                         />
                         <p className="text-[11px] text-muted-foreground">
-                          اختر كل ملفات الترجمة مرة واحدة وسيتم مطابقة كل ملف فيديو بملف الترجمة الذي له نفس الاسم (وبنفس الترتيب). يمكنك تغيير ملف الترجمة لكل درس قبل الرفع.
+                          اختر كل ملفات الترجمة مرة واحدة وسيتم مطابقة كل ملف
+                          فيديو بملف الترجمة الذي له نفس الاسم (وبنفس الترتيب).
+                          يمكنك تغيير ملف الترجمة لكل درس قبل الرفع.
                         </p>
                       </div>
                     </div>
@@ -1469,28 +1929,59 @@ export default function CourseDetailClient({
                     {stagedLessons.length > 0 && (
                       <div className="space-y-2 rounded-md border bg-muted/20 p-2">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-sm font-medium">مراجعة الدروس قبل الرفع ({stagedLessons.length})</p>
-                          <Button type="button" variant="ghost" size="sm" onClick={clearStagedLessons} disabled={stagingUploading}>
+                          <p className="text-sm font-medium">
+                            مراجعة الدروس قبل الرفع ({stagedLessons.length})
+                          </p>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={clearStagedLessons}
+                            disabled={stagingUploading}
+                          >
                             مسح القائمة
                           </Button>
                         </div>
                         <div className="space-y-2">
                           {stagedLessons.map((item, idx) => (
-                            <div key={item.key} className="rounded-md border bg-background p-2">
+                            <div
+                              key={item.key}
+                              className="rounded-md border bg-background p-2"
+                            >
                               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                 <div className="min-w-0 flex-1 space-y-1">
                                   <p className="text-sm font-medium truncate">
                                     {idx + 1}. {item.baseName}
                                   </p>
-                                  <p className="text-xs text-muted-foreground truncate">فيديو: {item.video.name}</p>
+                                  <p className="text-xs text-muted-foreground truncate">
+                                    فيديو: {item.video.name}
+                                  </p>
                                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                                    <span className="text-muted-foreground">ملف الترجمة:</span>
+                                    <span className="text-muted-foreground">
+                                      ملف الترجمة:
+                                    </span>
                                     {item.subtitle ? (
-                                      <Badge variant="secondary" className="text-[10px]">{item.subtitle.name}</Badge>
+                                      <Badge
+                                        variant="secondary"
+                                        className="text-[10px]"
+                                      >
+                                        {item.subtitle.name}
+                                      </Badge>
                                     ) : (
-                                      <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-300">لا يوجد ملف ترجمة مطابق</Badge>
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px] text-amber-700 border-amber-300"
+                                      >
+                                        لا يوجد ملف ترجمة مطابق
+                                      </Badge>
                                     )}
-                                    <label className={cn("cursor-pointer text-[11px] text-primary underline underline-offset-2", stagingUploading && "pointer-events-none opacity-50")}>
+                                    <label
+                                      className={cn(
+                                        "cursor-pointer text-[11px] text-primary underline underline-offset-2",
+                                        stagingUploading &&
+                                          "pointer-events-none opacity-50",
+                                      )}
+                                    >
                                       {item.subtitle ? "تغيير" : "اختيار ملف"}
                                       <input
                                         type="file"
@@ -1499,24 +1990,57 @@ export default function CourseDetailClient({
                                         disabled={stagingUploading}
                                         onChange={(e) => {
                                           const f = e.target.files?.[0] || null;
-                                          setStagedLessons((prev) => prev.map((l) => (l.key === item.key ? { ...l, subtitle: f } : l)));
+                                          setStagedLessons((prev) =>
+                                            prev.map((l) =>
+                                              l.key === item.key
+                                                ? { ...l, subtitle: f }
+                                                : l,
+                                            ),
+                                          );
                                           e.currentTarget.value = "";
                                         }}
                                       />
                                     </label>
                                   </div>
                                   {item.message && (
-                                    <p className={cn("text-xs", item.status === "error" ? "text-destructive" : item.status === "done" ? "text-green-700" : "text-muted-foreground")}>
+                                    <p
+                                      className={cn(
+                                        "text-xs",
+                                        item.status === "error"
+                                          ? "text-destructive"
+                                          : item.status === "done"
+                                            ? "text-green-700"
+                                            : "text-muted-foreground",
+                                      )}
+                                    >
                                       {item.message}
                                     </p>
                                   )}
                                 </div>
                                 <div className="shrink-0">
                                   <Badge
-                                    variant={item.status === "done" ? "default" : item.status === "error" ? "destructive" : "secondary"}
+                                    variant={
+                                      item.status === "done"
+                                        ? "default"
+                                        : item.status === "error"
+                                          ? "destructive"
+                                          : "secondary"
+                                    }
                                     className="text-[10px]"
                                   >
-                                    {item.status === "pending" ? "جاهز" : item.status === "uploading" ? "رفع الفيديو" : item.status === "subtitle" ? "رفع الترجمة" : item.status === "processing" ? "معالجة" : item.status === "adding" ? "إضافة للكورس" : item.status === "done" ? "تم" : "خطأ"}
+                                    {item.status === "pending"
+                                      ? "جاهز"
+                                      : item.status === "uploading"
+                                        ? "رفع الفيديو"
+                                        : item.status === "subtitle"
+                                          ? "رفع الترجمة"
+                                          : item.status === "processing"
+                                            ? "معالجة"
+                                            : item.status === "adding"
+                                              ? "إضافة للكورس"
+                                              : item.status === "done"
+                                                ? "تم"
+                                                : "خطأ"}
                                   </Badge>
                                 </div>
                               </div>
@@ -1524,22 +2048,39 @@ export default function CourseDetailClient({
                           ))}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <Button type="button" onClick={uploadStagedLessons} disabled={stagingUploading || stagedLessons.length === 0}>
-                            {stagingUploading ? "جارٍ الرفع..." : `رفع ${stagedLessons.length} درس بالترتيب`}
+                          <Button
+                            type="button"
+                            onClick={uploadStagedLessons}
+                            disabled={
+                              stagingUploading || stagedLessons.length === 0
+                            }
+                          >
+                            {stagingUploading
+                              ? "جارٍ الرفع..."
+                              : `رفع ${stagedLessons.length} درس بالترتيب`}
                           </Button>
-                          {stagingOverall && <span className="text-xs text-muted-foreground">{stagingOverall}</span>}
+                          {stagingOverall && (
+                            <span className="text-xs text-muted-foreground">
+                              {stagingOverall}
+                            </span>
+                          )}
                         </div>
                         {(stagingUploading || uploadProgress > 0) && (
                           <div className="space-y-1">
                             <Progress value={uploadProgress} />
-                            <p className="text-xs text-muted-foreground">التقدّم: {uploadProgress}%</p>
+                            <p className="text-xs text-muted-foreground">
+                              التقدّم: {uploadProgress}%
+                            </p>
                           </div>
                         )}
                       </div>
                     )}
 
                     <p className="text-xs text-muted-foreground">
-                      يتم رفع كل فيديو وربطه بملف الترجمة المطابق له (إن وُجد) بالترتيب، ثم إضافته للكورس بنفس الترتيب. عند الدبلجة لاحقاً سيُستخدم الفيديو مع ملف الترجمة/التوقيت المرتبط به لكل درس.
+                      يتم رفع كل فيديو وربطه بملف الترجمة المطابق له (إن وُجد)
+                      بالترتيب، ثم إضافته للكورس بنفس الترتيب. عند الدبلجة
+                      لاحقاً سيُستخدم الفيديو مع ملف الترجمة/التوقيت المرتبط به
+                      لكل درس.
                     </p>
                   </div>
                   {course.videos.length === 0 ? (
@@ -1557,20 +2098,25 @@ export default function CourseDetailClient({
                             onDragStart={(e) => {
                               setDragIndex(index);
                               e.dataTransfer.effectAllowed = "move";
-                              e.dataTransfer.setData("text/plain", String(index));
+                              e.dataTransfer.setData(
+                                "text/plain",
+                                String(index),
+                              );
                             }}
                             onDragOver={(e) => {
                               e.preventDefault();
                               setDragOverIndex(index);
                             }}
                             onDragLeave={() => {
-                              if (dragOverIndex === index) setDragOverIndex(null);
+                              if (dragOverIndex === index)
+                                setDragOverIndex(null);
                             }}
                             onDrop={(e) => {
                               e.preventDefault();
                               setDragOverIndex(null);
                               setDragIndex(null);
-                              if (dragIndex !== null) reorderByDrop(dragIndex, index);
+                              if (dragIndex !== null)
+                                reorderByDrop(dragIndex, index);
                             }}
                             onDragEnd={() => {
                               setDragIndex(null);
@@ -1594,13 +2140,19 @@ export default function CourseDetailClient({
                                   className="flex items-center gap-1.5 truncate text-sm font-medium hover:underline"
                                 >
                                   <PlayCircle className="size-4 shrink-0 text-muted-foreground" />
-                                  <span className="truncate">{entry.video.title}</span>
+                                  <span className="truncate">
+                                    {entry.video.title}
+                                  </span>
                                 </Link>
                               ) : (
                                 <div className="flex items-center gap-1.5 truncate text-sm font-medium text-muted-foreground">
                                   <PlayCircle className="size-4 shrink-0" />
-                                  <span className="truncate">Removed / missing lesson</span>
-                                  <span className="shrink-0 text-xs font-normal">(can be removed from course)</span>
+                                  <span className="truncate">
+                                    Removed / missing lesson
+                                  </span>
+                                  <span className="shrink-0 text-xs font-normal">
+                                    (can be removed from course)
+                                  </span>
                                 </div>
                               )}
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1608,14 +2160,24 @@ export default function CourseDetailClient({
                                   {entry.video?.status || "missing"}
                                 </span>
                                 {!entry.video && (
-                                  <Badge variant="outline" className="text-[10px] border-amber-300 text-amber-700">
-                                    Not in library{entry.youtubeVideoId ? "" : " / not on YouTube"}
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[10px] border-amber-300 text-amber-700"
+                                  >
+                                    Not in library
+                                    {entry.youtubeVideoId
+                                      ? ""
+                                      : " / not on YouTube"}
                                   </Badge>
                                 )}
                                 {(() => {
-                                  const vidId = entry.video?._id || entry.videoId || "";
-                                  const ytLesson = vidId ? ytByVideo.get(vidId) : null;
-                                  const link = ytLesson?.youtubeUrl || entry.youtubeUrl;
+                                  const vidId =
+                                    entry.video?._id || entry.videoId || "";
+                                  const ytLesson = vidId
+                                    ? ytByVideo.get(vidId)
+                                    : null;
+                                  const link =
+                                    ytLesson?.youtubeUrl || entry.youtubeUrl;
                                   if (link) {
                                     return (
                                       <a
@@ -1630,32 +2192,46 @@ export default function CourseDetailClient({
                                     );
                                   }
                                   return ready ? (
-                                    <Badge variant="outline" className="text-[10px]">
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px]"
+                                    >
                                       {language} ready
                                     </Badge>
                                   ) : (
-                                    <Badge variant="secondary" className="text-[10px]">
+                                    <Badge
+                                      variant="secondary"
+                                      className="text-[10px]"
+                                    >
                                       needs {language} dub
                                     </Badge>
                                   );
                                 })()}
                               </div>
-                              {entry.video?._id && dubProgress[entry.video._id] && (
-                                <div className="mt-2 space-y-1">
-                                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                    <span>
-                                      Dubbing… {dubProgress[entry.video._id].status}
-                                    </span>
-                                    <span>{dubProgress[entry.video._id].progress}%</span>
+                              {entry.video?._id &&
+                                dubProgress[entry.video._id] && (
+                                  <div className="mt-2 space-y-1">
+                                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                      <span>
+                                        Dubbing…{" "}
+                                        {dubProgress[entry.video._id].status}
+                                      </span>
+                                      <span>
+                                        {dubProgress[entry.video._id].progress}%
+                                      </span>
+                                    </div>
+                                    <Progress
+                                      value={
+                                        dubProgress[entry.video._id].progress
+                                      }
+                                    />
+                                    {dubProgress[entry.video._id].error && (
+                                      <p className="text-xs text-destructive">
+                                        {dubProgress[entry.video._id].error}
+                                      </p>
+                                    )}
                                   </div>
-                                  <Progress value={dubProgress[entry.video._id].progress} />
-                                  {dubProgress[entry.video._id].error && (
-                                    <p className="text-xs text-destructive">
-                                      {dubProgress[entry.video._id].error}
-                                    </p>
-                                  )}
-                                </div>
-                              )}
+                                )}
                             </div>
                             <Button
                               variant="ghost"
@@ -1670,7 +2246,10 @@ export default function CourseDetailClient({
                               variant="ghost"
                               size="icon-xs"
                               onClick={() => move(index, 1)}
-                              disabled={index === course.videos.length - 1 || isPublishing}
+                              disabled={
+                                index === course.videos.length - 1 ||
+                                isPublishing
+                              }
                               aria-label="Move lesson down"
                             >
                               ↓
@@ -1679,11 +2258,16 @@ export default function CourseDetailClient({
                               variant="ghost"
                               size="icon-xs"
                               onClick={() => {
-                                const vidId = entry.video?._id || entry.videoId || "";
+                                const vidId =
+                                  entry.video?._id || entry.videoId || "";
                                 const yt = vidId ? ytByVideo.get(vidId) : null;
                                 removeVideo(vidId, {
                                   missing: !entry.video,
-                                  published: Boolean(yt?.published || entry.youtubeUrl || entry.youtubeVideoId),
+                                  published: Boolean(
+                                    yt?.published ||
+                                    entry.youtubeUrl ||
+                                    entry.youtubeVideoId,
+                                  ),
                                   order: index,
                                 });
                               }}
@@ -1698,16 +2282,15 @@ export default function CourseDetailClient({
                       })}
                     </ol>
                   )}
-
-
-
                 </CardContent>
               </Card>
 
               <div className="flex flex-wrap justify-between gap-2">
                 <Link
                   href="/videos"
-                  className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
+                  className={cn(
+                    buttonVariants({ variant: "ghost", size: "sm" }),
+                  )}
                 >
                   <ArrowLeft className="mr-1 size-4" />
                   Back to videos
@@ -1721,7 +2304,9 @@ export default function CourseDetailClient({
               <div className="flex justify-center">
                 <Link
                   href="/courses/new"
-                  className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
+                  className={cn(
+                    buttonVariants({ variant: "ghost", size: "sm" }),
+                  )}
                 >
                   <BookOpen className="mr-1 size-4" />
                   All courses
