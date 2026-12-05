@@ -3119,6 +3119,89 @@ export const translateVideo = asyncHandler(async (req, res) => {
   });
 });
 
+export const importTranscriptTranslation = asyncHandler(async (req, res) => {
+  const video = await Video.findById(req.params.id);
+  if (!video) { const err = new Error("Video not found"); err.statusCode = 404; throw err; }
+  if (!isOwnerOrAdminVideo(video, req.user)) { const err = new Error("Not authorized to update this video"); err.statusCode = 403; throw err; }
+
+  const file = req.file;
+  if (!file?.buffer?.length) { const err = new Error("Upload an .srt or .vtt subtitle file"); err.statusCode = 400; throw err; }
+
+  const parsed = parseSubtitle(file.buffer.toString("utf8"), file.originalname || "subtitle.srt");
+  const segments = (parsed?.segments || [])
+    .map((s) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, text: String(s.text || "").trim(), spokenText: String(s.text || "").trim() }))
+    .filter((s) => s.text);
+  if (!segments.length) { const err = new Error("Could not parse any timed segments from the uploaded subtitle file"); err.statusCode = 400; throw err; }
+
+  const language = String(req.body?.language || "").trim();
+  if (!language) { const err = new Error("language is required"); err.statusCode = 400; throw err; }
+
+  // Save uploaded subtitle asset
+  const savedSub = await storeBuffer({
+    buffer: file.buffer,
+    subdir: "subtitles",
+    originalName: file.originalname || `translation-${language}.srt`,
+    mimeType: file.mimetype || "application/x-subrip",
+  });
+  const subEntry = { language, url: savedSub.url, path: savedSub.storagePath, storageProvider: savedSub.provider };
+  video.subtitles = Array.isArray(video.subtitles) ? video.subtitles : [];
+  const subIdx = video.subtitles.findIndex((s) => s?.language === language);
+  if (subIdx >= 0) video.subtitles[subIdx] = { ...(video.subtitles[subIdx].toObject?.() || video.subtitles[subIdx]), ...subEntry };
+  else video.subtitles.push(subEntry);
+
+  // If source segments exist, map translated segments by timing overlap/order.
+  const sourceSegs = Array.isArray(video.transcriptSegments) ? video.transcriptSegments : [];
+  let translationSegments;
+  if (sourceSegs.length) {
+    translationSegments = sourceSegs.map((src, i) => {
+      const srcStart = Number(src.start) || 0;
+      const srcEnd = Number(src.end) || 0;
+      const mid = srcStart + ((srcEnd - srcStart) / 2);
+      const byTime = segments.find((t) => mid >= (Number(t.start) || 0) && mid <= (Number(t.end) || 0) + 0.05);
+      const byIndex = segments[i];
+      const picked = byTime || byIndex;
+      const text = String(picked?.text || src.text || "").trim();
+      return {
+        start: srcStart,
+        end: srcEnd,
+        text,
+        spokenText: text,
+        originalText: String(src.text || "").trim(),
+        originalSpokenText: String(src.spokenText || src.text || "").trim(),
+      };
+    });
+  } else {
+    translationSegments = segments.map((s) => ({
+      start: Number(s.start) || 0,
+      end: Number(s.end) || 0,
+      text: String(s.text || "").trim(),
+      spokenText: String(s.text || "").trim(),
+      originalText: "",
+      originalSpokenText: "",
+    }));
+  }
+
+  video.translations = Array.isArray(video.translations) ? video.translations : [];
+  const trIdx = video.translations.findIndex((t) => t?.language === language);
+  const payload = {
+    language,
+    text: translationSegments.map((s) => s.text).join(" ").trim(),
+    segments: translationSegments,
+  };
+  if (trIdx >= 0) video.translations[trIdx] = { ...(video.translations[trIdx].toObject?.() || video.translations[trIdx]), ...payload };
+  else video.translations.push(payload);
+
+  video.targetLanguages = Array.from(new Set([...(video.targetLanguages || []), language]));
+
+  await video.save();
+  emitVideoProgress(video);
+  res.status(200).json({
+    success: true,
+    message: `Imported ${segments.length} translated subtitle segments for ${language}`,
+    data: { video: await Video.findById(video._id).lean() },
+  });
+});
+
 export const importTranscriptReference = asyncHandler(async (req, res) => {
   const video = await Video.findById(req.params.id);
   if (!video) {

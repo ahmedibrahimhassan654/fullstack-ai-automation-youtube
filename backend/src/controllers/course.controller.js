@@ -24,6 +24,7 @@ import {
   getCourseCompilation,
   runCourseCompilation,
 } from '../services/compilation.service.js';
+import { improvePublishSeo, generateCompilationSeoPackage } from '../services/aiMetadata.service.js';
 
 const SUPPORTED_LANGUAGES = new Set([
   'en', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'ar', 'hi', 'zh', 'ja', 'ko', 'tr', 'nl', 'pl',
@@ -728,19 +729,45 @@ const buildCompilationDefaultMetadata = (compilation, course) => {
   const chaptersText = buildCompilationChaptersText(chapters);
   const lessonTitles = (compilation?.items || []).map((i) => i.title).filter(Boolean);
   const title = String(compilation?.title || course?.title || 'Course Compilation').slice(0, 100);
-  const summary = `مجموعة دروس مجمعة من كورس ${course?.title || ''}`.trim();
+  const playlistUrl = course?.youtubePlaylistUrl || (course?.playlistId ? `https://www.youtube.com/playlist?list=${course.playlistId}` : '');
+  const channelUrl = course?.channelId ? `https://www.youtube.com/channel/${course.channelId}` : '';
+  const summary = `?? ?? ??? ??????? ????? ?????? ???? ??????? ?? ???? "${course?.title || ''}" ?? ????? ???? ???? ?????? ???????? ???????? ???? ?????.`;
+
+  const tags = [
+    course?.title,
+    compilation?.language,
+    'course',
+    'compilation',
+    '????_?????',
+    '???',
+    ...(lessonTitles.slice(0, 8) || []),
+  ].filter(Boolean).map((t) => String(t || '').trim()).filter(Boolean);
+
+  const hashtags = Array.from(new Set(tags
+    .slice(0, 10)
+    .map((t) => '#' + String(t).trim().replace(/\s+/g, '_').replace(/[^\p{L}\p{N}_-]/gu, ''))
+    .filter((t) => t.length > 2)))
+    .join(' ');
+
   const descriptionParts = [
     summary,
     '',
-    chaptersText ? 'Chapters / الفصول:' : null,
+    chaptersText ? '?? ?????? / Chapters:' : null,
     chaptersText || null,
     '',
-    lessonTitles.length ? `Lessons included: ${lessonTitles.join(' | ')}` : null,
-  ].filter(Boolean);
+    lessonTitles.length ? '?? ?????? ??????? ?? ??? ???????:' : null,
+    ...lessonTitles.map((t, i) => `- ${i + 1}. ${t}`),
+    '',
+    channelUrl ? `?? ????? ?? ?????? ??????? ???? ??????: ${channelUrl}` : '?? ????? ?? ?????? ??????? ???? ??????.',
+    playlistUrl ? `?? ???? ????? ????? ?????? ????? ???: ${playlistUrl}` : null,
+    '',
+    hashtags || null,
+  ].filter((v) => v !== null && v !== undefined);
+
   return {
     title,
     description: descriptionParts.join('\n').slice(0, 5000),
-    tags: [course?.title, compilation?.language, 'course', 'compilation', ...(lessonTitles.slice(0, 8) || [])].filter(Boolean),
+    tags,
     chapters,
   };
 };
@@ -837,6 +864,69 @@ export const rerunCompilation = asyncHandler(async (req, res) => {
   });
 
   res.status(202).json({ success: true, message: 'Compilation rerun started', data: { compilation: compilation.toObject() } });
+});
+
+export const improveCompilationSeo = asyncHandler(async (req, res) => {
+  const course = await Course.findOne({ _id: req.params.id, owner: req.user._id }).lean();
+  if (!course) { const err = new Error('Course not found'); err.statusCode = 404; throw err; }
+  const compilation = await CourseCompilation.findOne({ _id: req.params.compilationId, course: req.params.id, owner: req.user._id }).lean();
+  if (!compilation) { const err = new Error('Compilation not found'); err.statusCode = 404; throw err; }
+  const defaults = buildCompilationDefaultMetadata(compilation, course);
+  const playlistUrl = course?.youtubePlaylistUrl || (course?.playlistId ? `https://www.youtube.com/playlist?list=${course.playlistId}` : '');
+
+  const seo = await generateCompilationSeoPackage({
+    courseTitle: course.title || '',
+    channelName: course.channelTitle || req.user?.name || '',
+    playlistUrl,
+    chapters: defaults.chapters || [],
+    language: compilation.language || 'ar',
+    currentTitle: String(req.body?.title || defaults.title || ''),
+    currentDescription: String(req.body?.description || defaults.description || ''),
+    currentTags: Array.isArray(req.body?.tags) ? req.body.tags : defaults.tags || [],
+  });
+
+  // Ensure chapters block and CTA/playlist stay present.
+  const chaptersText = buildCompilationChaptersText(defaults.chapters || []);
+  let description = String(seo.description || defaults.description || '').trim();
+  if (chaptersText && !description.includes(chaptersText.split('\n')[0])) {
+    description = `${description}\n\n?????? / Chapters:\n${chaptersText}`.trim();
+  }
+  if (playlistUrl && !description.includes(playlistUrl)) {
+    description = `${description}\n\n???? ????? ????? ?????? ????? ???: ${playlistUrl}`.trim();
+  }
+  const channelUrl = course?.channelId ? `https://www.youtube.com/channel/${course.channelId}` : '';
+  if (channelUrl && !description.includes(channelUrl)) {
+    description = `${description}\n????? ?? ?????? ??????? ???? ??????: ${channelUrl}`.trim();
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      improved: {
+        title: String(seo.title || defaults.title || '').trim(),
+        description: description.slice(0, 5000),
+        tags: Array.isArray(seo.tags) && seo.tags.length ? seo.tags : defaults.tags,
+        thumbnailPrompt: seo.thumbnailPrompt || '',
+      },
+    },
+  });
+});
+
+export const uploadCompilationThumbnail = asyncHandler(async (req, res) => {
+  const compilation = await CourseCompilation.findOne({ _id: req.params.compilationId, course: req.params.id, owner: req.user._id });
+  if (!compilation) { const err = new Error('Compilation not found'); err.statusCode = 404; throw err; }
+  const dataUrl = String(req.body?.thumbnailDataUrl || '').trim();
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) { const err = new Error('A valid image data URL is required'); err.statusCode = 400; throw err; }
+  const buffer = Buffer.from(match[2], 'base64');
+  const saved = await saveBufferLocally({
+    buffer,
+    subdir: 'thumbnails',
+    originalName: `compilation-${compilation._id}.${match[1].split('/')[1] || 'png'}`,
+    mimeType: match[1],
+  });
+  // store on compilation? no field, return URL
+  res.status(200).json({ success: true, data: { thumbnailUrl: saved.url } });
 });
 
 export const publishCompilation = asyncHandler(async (req, res) => {

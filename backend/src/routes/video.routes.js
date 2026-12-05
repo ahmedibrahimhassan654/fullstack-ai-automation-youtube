@@ -54,6 +54,12 @@ router.post('/:id/transcript/import', (req, res, next) => {
     next();
   });
 }, video.importTranscriptReference);
+router.post('/:id/transcript/import-translation', (req, res, next) => {
+  subtitleUpload(req, res, (err) => {
+    if (err) return next(err);
+    next();
+  });
+}, video.importTranscriptTranslation);
 router.get('/:id/publish-prefill', video.getPublishPrefill);
 router.post('/:id/improve-seo', video.improveVideoSeo);
 router.post('/:id/youtube-seo-package', video.generateVideoSeoPackage);

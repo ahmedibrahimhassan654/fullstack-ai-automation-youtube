@@ -1,7 +1,13 @@
+import { Agent } from 'undici';
 import { env } from '../config/env.js';
 
 const UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos';
 const API_URL = 'https://www.googleapis.com/youtube/v3';
+// Large video uploads can take longer than undici's default 300s headers timeout.
+const youtubeUploadDispatcher = new Agent({
+  headersTimeout: 30 * 60 * 1000,
+  bodyTimeout: 30 * 60 * 1000,
+});
 
 export const getValidYouTubeAccessToken = async (user, channelId = null) => {
   const yt = user.youtube || {};
@@ -163,6 +169,7 @@ export const publishYouTubeVideo = async (accessToken, metadata, mediaBuffer) =>
     `${UPLOAD_URL}?uploadType=resumable&part=snippet,status`,
     {
       method: 'POST',
+      dispatcher: youtubeUploadDispatcher,
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json; charset=UTF-8',
@@ -221,6 +228,7 @@ export const publishYouTubeVideo = async (accessToken, metadata, mediaBuffer) =>
 
   const uploadRes = await fetch(uploadUrl, {
     method: 'PUT',
+    dispatcher: youtubeUploadDispatcher,
     headers: {
       'Content-Type': metadata.mimeType || 'video/mp4',
       'Content-Length': String(mediaBuffer.length),

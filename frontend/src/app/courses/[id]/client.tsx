@@ -791,22 +791,51 @@ export default function CourseDetailClient({
       .replace(/\.[^.]+$/, "")
       .trim()
       .toLowerCase()
-      .replace(/[._\s]+/g, " ")
+      .replace(/[٠-٩]/g, (d) => "0123456789"["٠١٢٣٤٥٦٧٨٩".indexOf(d)] || d)
+      .replace(/[._\-\s]+/g, " ")
+      .replace(/\s+/g, " ")
       .trim();
 
   const lessonBaseKeyLoose = (name: string) =>
     lessonBaseKey(name)
       .replace(
-        /\s+(ar|en|es|fr|de|tr|pt|ru|it|zh|ja|ko|hi|ur|ara|eng|spa)$/i,
+        /\s+(ar|en|es|fr|de|tr|pt|ru|it|zh|ja|ko|hi|ur|ara|eng|spa|arabic|english|subtitle|subtitles|captions|translation|transcript|srt|vtt)$/i,
+        "",
+      )
+      .replace(
+        /\s+(ar|en|es|fr|de|tr|pt|ru|it|zh|ja|ko|hi|ur|ara|eng|spa|arabic|english|subtitle|subtitles|captions|translation|transcript|srt|vtt)$/i,
         "",
       )
       .trim();
 
-  const pairSubtitlesToVideos = (videos: File[], subtitles: File[]) => {
+  const detectSubtitleLanguage = (name: string) => {
+    const lower = String(name || "").toLowerCase();
+    const m = lower.match(/(?:^|[._\-\s])(ar|ara|arabic|en|eng|english|es|spa|spanish|fr|de|tr|pt|ru|it|zh|ja|ko|hi|ur)(?=[._\-\s]|\.[^.]+$|$)/i);
+    if (!m) return "";
+    const token = m[1].toLowerCase();
+    const map: Record<string, string> = { ar: "ar", ara: "ar", arabic: "ar", en: "en", eng: "en", english: "en", es: "es", spa: "es", spanish: "es", fr: "fr", de: "de", tr: "tr", pt: "pt", ru: "ru", it: "it", zh: "zh", ja: "ja", ko: "ko", hi: "hi", ur: "ur" };
+    return map[token] || "";
+  };
+
+  const lessonNumberToken = (name: string) => {
+    const base = lessonBaseKeyLoose(name);
+    const m = base.match(/(?:^|[^0-9])(0*\d{1,4})(?:[^0-9]|$)/);
+    return m ? String(Number(m[1])) : "";
+  };
+
+  const pairSubtitlesToVideos = (videos: File[], subtitles: File[], byOrder = false) => {
     const used = new Set<number>();
-    const findMatch = (video: File) => {
+    const findMatch = (video: File, index: number) => {
+      if (byOrder) {
+        if (subtitles[index]) {
+          used.add(index);
+          return subtitles[index];
+        }
+        return null;
+      }
       const k1 = lessonBaseKey(video.name);
       const k2 = lessonBaseKeyLoose(video.name);
+      const n = lessonNumberToken(video.name);
       let idx = subtitles.findIndex(
         (s, i) => !used.has(i) && lessonBaseKey(s.name) === k1,
       );
@@ -822,6 +851,12 @@ export default function CourseDetailClient({
         idx = subtitles.findIndex(
           (s, i) => !used.has(i) && lessonBaseKeyLoose(s.name) === k2,
         );
+      if (idx < 0 && n)
+        idx = subtitles.findIndex(
+          (s, i) => !used.has(i) && lessonNumberToken(s.name) === n,
+        );
+      // Fallback: same count and same position name-agnostic only when no name/number match exists at all
+      // (do not guess here; user can use "Pair by order").
       if (idx >= 0) used.add(idx);
       return idx >= 0 ? subtitles[idx] : null;
     };
@@ -830,7 +865,7 @@ export default function CourseDetailClient({
       return {
         key: `${i}-${video.name}-${video.size}-${video.lastModified}`,
         video,
-        subtitle: findMatch(video),
+        subtitle: findMatch(video, i),
         baseName,
         status: "pending" as const,
       };
@@ -909,18 +944,23 @@ export default function CourseDetailClient({
         const videoId = res.data.video._id;
 
         if (item.subtitle) {
+          const detectedLang = detectSubtitleLanguage(item.subtitle.name);
+          const isTranslation = Boolean(detectedLang && detectedLang !== newLessonLanguage);
+          const subtitleLang = detectedLang || newLessonLanguage;
           setStagedLessonState(item.key, {
             status: "subtitle",
-            message: "جارٍ رفع ملف الترجمة...",
+            message: isTranslation
+              ? `جاري رفع ملف الترجمة (${subtitleLang})...`
+              : "جاري رفع ملف الترجمة/المرجع...",
             videoId,
           });
           const fd = new FormData();
           fd.append("file", item.subtitle);
-          fd.append("language", newLessonLanguage);
-          const imp = await api.upload(
-            `/api/videos/${videoId}/transcript/import`,
-            fd,
-          );
+          fd.append("language", subtitleLang);
+          const endpoint = isTranslation
+            ? `/api/videos/${videoId}/transcript/import-translation`
+            : `/api/videos/${videoId}/transcript/import`;
+          const imp = await api.upload(endpoint, fd);
           if (!imp.success) {
             throw new Error(imp.message || "فشل رفع ملف الترجمة");
           }
@@ -1467,16 +1507,13 @@ export default function CourseDetailClient({
                                 YouTube
                               </a>
                             ) : null}
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={comp.status !== "completed"}
-                              onClick={() => void openPublishCompilation(comp)}
-                            >
-                              {comp.youtubeVideoId
-                                ? "تحديث/نشر"
-                                : "نشر على يوتيوب"}
-                            </Button>
+                            {comp.status === "completed" ? (
+                              <Link href={`/courses/${id}/compilations/${comp._id}/publish`} className={buttonVariants({ size: "sm" })}>
+                                {comp.youtubeVideoId ? "تحديث/فتح إعداد النشر" : "فتح صفحة النشر"}
+                              </Link>
+                            ) : (
+                              <Button size="sm" disabled>فتح صفحة النشر</Button>
+                            )}
                             <Button
                               type="button"
                               size="sm"
@@ -1928,19 +1965,45 @@ export default function CourseDetailClient({
 
                     {stagedLessons.length > 0 && (
                       <div className="space-y-2 rounded-md border bg-muted/20 p-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-sm font-medium">
-                            مراجعة الدروس قبل الرفع ({stagedLessons.length})
-                          </p>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={clearStagedLessons}
-                            disabled={stagingUploading}
-                          >
-                            مسح القائمة
-                          </Button>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <p className="text-sm font-medium">
+                              مراجعة الدروس قبل الرفع ({stagedLessons.length})
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              ملفات ترجمة مرتبطة: {stagedLessons.filter((l) => l.subtitle).length}/{stagedLessons.length}
+                              {stagedSubtitlePool.length ? ` • ملفات ترجمة مختارة: ${stagedSubtitlePool.length}` : ""}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                const videos = stagedLessons.map((p) => p.video);
+                                const subs = stagedSubtitlePool.length ? stagedSubtitlePool : (stagedLessons.map((p) => p.subtitle).filter(Boolean) as File[]);
+                                if (!videos.length || !subs.length) {
+                                  toast.error("اختر ملفات الفيديو والترجمة أولاً.");
+                                  return;
+                                }
+                                setStagedLessons(pairSubtitlesToVideos(videos, subs, true));
+                                toast.success("تمت مطابقة ملفات الترجمة بالفيديوهات حسب الترتيب.");
+                              }}
+                              disabled={stagingUploading || stagedLessons.length === 0}
+                            >
+                              مطابقة بالترتيب
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={clearStagedLessons}
+                              disabled={stagingUploading}
+                            >
+                              مسح القائمة
+                            </Button>
+                          </div>
                         </div>
                         <div className="space-y-2">
                           {stagedLessons.map((item, idx) => (
@@ -2281,6 +2344,43 @@ export default function CourseDetailClient({
                         );
                       })}
                     </ol>
+                  )}
+
+                  {compilations.filter((c) => c.youtubeUrl || c.youtubeVideoId || c.status === "completed").length > 0 && (
+                    <div className="mt-4 space-y-2 border-t pt-4">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        الفيديوهات المدمجة (Compilations)
+                      </p>
+                      <ol className="space-y-2">
+                        {compilations
+                          .filter((c) => c.youtubeUrl || c.youtubeVideoId || c.status === "completed")
+                          .map((comp, idx) => (
+                            <li key={comp._id} className="flex items-center gap-3 rounded-lg border p-3">
+                              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold">
+                                M{idx + 1}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 truncate text-sm font-medium">
+                                  <PlayCircle className="size-4 shrink-0 text-muted-foreground" />
+                                  <span className="truncate">{comp.title || "Compilation"}</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                  <span>{comp.items?.length || 0} lessons</span>
+                                  {comp.durationSeconds ? <span>? {Math.round(comp.durationSeconds / 60)} min</span> : null}
+                                  {comp.youtubeVideoId ? <Badge variant="secondary" className="text-[10px]">Published on YouTube</Badge> : <Badge variant="outline" className="text-[10px]">{comp.status}</Badge>}
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {comp.outputUrl ? <a href={comp.outputUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>فتح الفيديو</a> : null}
+                                {comp.youtubeUrl ? <a href={comp.youtubeUrl} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>YouTube</a> : null}
+                                <Link href={`/courses/${id}/compilations/${comp._id}/publish`} className={buttonVariants({ size: "sm" })}>
+                                  {comp.youtubeVideoId ? "تحديث/فتح إعداد النشر" : "فتح صفحة النشر"}
+                                </Link>
+                              </div>
+                            </li>
+                          ))}
+                      </ol>
+                    </div>
                   )}
                 </CardContent>
               </Card>

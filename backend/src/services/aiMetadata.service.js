@@ -2286,6 +2286,134 @@ export const condenseTranslationForDuration = async ({
   return (lastSpace > 0 ? sliced.slice(0, lastSpace) : sliced).trim();
 };
 
+export const generateCompilationSeoPackage = async ({
+  courseTitle = "",
+  channelName = "",
+  playlistUrl = "",
+  chapters = [],
+  language = "ar",
+  currentTitle = "",
+  currentDescription = "",
+  currentTags = [],
+}) => {
+  const chaptersList = (Array.isArray(chapters) ? chapters : [])
+    .map((c) => `${c.time || "00:00"} - ${c.title || ""}`)
+    .join("\n");
+
+  const system = `You are a YouTube Metadata QA & Formatting Agent and YouTube SEO strategist for Arabic cybersecurity and technical educational videos.
+
+Your task is to audit, clean, and fix/generate YouTube publishing metadata (title, description, tags, chapters) before publishing so that it is accurate, well-formatted, and compliant with YouTube rules.
+
+### Audit & Fix Checklist:
+1. **Character Encoding & Broken Symbols:**
+   - Remove any broken characters, replacement symbols (), stray question marks (?? or ????), or accidental control characters.
+   - Ensure all Arabic text and technical English terms (Metasploit, Kali Linux, Windows 7, Routersploit, vsftpd, EternalBlue, BlueKeep, Linux, Terminal) are clean and properly spelled.
+
+2. **Title Quality:**
+   - Make sure the title accurately summarizes the compiled lessons and stays clear and concise (ideally around 55-70 characters, max 100).
+   - Do not use broken punctuation or misleading clickbait.
+   - Must reflect the SPECIFIC topics of the compiled lessons, NOT the generic course title.
+   - Combine high-search Arabic keywords with clear English technical terms when relevant.
+   - No broken emojis or special characters.
+
+3. **Description Structure & Spacing:**
+   - Format the description with clean line breaks and readable sections:
+     1) Short 2-sentence Arabic summary of what the video covers.
+     2) Bulleted list ("ماذا ستتعلم في هذا الفيديو المجمع؟") with 3-4 clear points.
+     3) Chapters list ("الفصول / Chapters:") in MM:SS or HH:MM:SS format, one chapter per line, with no duplicate numbering (1. 1.).
+     4) Brief note that this is a compilation from the course, followed by the channel link and playlist link on separate lines.
+     5) Hashtags at the bottom separated by spaces (e.g., #Metasploit #الأمن_السيبراني #اختبار_الاختراق #KaliLinux #حماية_الأنظمة), NEVER concatenated without spaces.
+   - Use relevant emojis tastefully in the description (hook, section headers, CTA) to improve readability.
+
+4. **Tags Formatting (Critical):**
+   - Output clean keyword tags separated by commas and spaces (e.g., Metasploit, الأمن السيبراني, اختبار الاختراق, Kali Linux, حماية الأنظمة, استغلال الثغرات, Routersploit).
+   - Do NOT put # symbols inside tags unless strictly required, and NEVER concatenate hashtags into a single string.
+   - Keep total tags length under 450 characters.
+   - Generate 12-15 tags mixing Arabic search queries and English technical terms.
+
+5. **Chapters Consistency:**
+   - Ensure timestamps are valid, in ascending chronological order, and match the compiled lessons without malformed characters.
+
+6. **YouTube Safety & Demonetization Compliance:**
+   - Do NOT use aggressive or policy-violating words like "تدمير", "سرقة", "هكر" alone. Frame concepts around "الأمن السيبراني" (Cybersecurity), "اختبار الاختراق الأخلاقي" (Ethical Hacking), and "حماية الأنظمة" (System Defense).
+
+### Output Format:
+Return ONLY a valid JSON object with the following keys:
+{
+  "title": "...",
+  "description": "...",
+  "tags": "...",
+  "hashtags": "...",
+  "thumbnail_prompt": "...",
+  "fixes_applied": ["..."]
+}`;
+
+  const user = `### Input Data:
+- Course Name: ${courseTitle}
+- Target Language: Arabic (with standard English technical terms)
+- Compiled Lessons & Timestamps:
+${chaptersList}
+- Channel Name: ${channelName}
+- Playlist URL: ${playlistUrl}
+- Current Title (optional): ${currentTitle || ""}
+- Current Description (optional): ${currentDescription || ""}
+- Current Tags (optional): ${(Array.isArray(currentTags) ? currentTags : []).join(", ")}`;
+
+  const content = await callQualityChat(
+    [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    {
+      temperature: 0.4,
+      maxTokens: 2200,
+      responseFormat: { type: "json_object" },
+    },
+  );
+
+  const parsed = parseJson(content) || {};
+  const tags = Array.isArray(parsed.tags)
+    ? parsed.tags.map((t) => String(t || "").trim()).filter(Boolean)
+    : String(parsed.tags || "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+  const hashtags = Array.isArray(parsed.hashtags)
+    ? parsed.hashtags
+        .map((h) => String(h || "").trim())
+        .filter(Boolean)
+        .join(" ")
+    : String(parsed.hashtags || "").trim();
+
+  const normalizedHashtags = hashtags
+    .replace(/(#[^\s#]+)(?=#)/g, "$1 ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let description = String(parsed.description || "").trim();
+  if (normalizedHashtags) {
+    const hasHash = /(^|\s)#\S+/.test(description);
+    if (!hasHash)
+      description = `${description}\n\n${normalizedHashtags}`.trim();
+  }
+
+  return {
+    title: String(parsed.title || "")
+      .trim()
+      .slice(0, 100),
+    description: description.slice(0, 5000),
+    tags: tags
+      .map((t) => t.replace(/^#/, "").trim())
+      .filter(Boolean)
+      .slice(0, 20),
+    hashtags: normalizedHashtags,
+    thumbnailPrompt: String(parsed.thumbnail_prompt || "").trim(),
+    fixesApplied: Array.isArray(parsed.fixes_applied)
+      ? parsed.fixes_applied.map((x) => String(x || "")).filter(Boolean)
+      : [],
+  };
+};
+
 export const improvePublishSeo = async ({
   metadata,
   targetLanguage = "en",
