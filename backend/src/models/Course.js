@@ -18,6 +18,24 @@ const courseVideoSchema = new mongoose.Schema(
     youtubeUrl: { type: String, default: null },
     youtubePlaylistItemId: { type: String, default: null },
     publishedAt: { type: Date, default: null },
+    // Lesson resources (files/links) for students.
+    resources: {
+      type: [
+        new mongoose.Schema(
+          {
+            title: { type: String, default: '' },
+            url: { type: String, default: '' },
+            kind: { type: String, enum: ['link', 'file'], default: 'link' },
+            provider: { type: String, default: 'local' }, // local | google-drive | external
+            mimeType: { type: String, default: null },
+            sizeBytes: { type: Number, default: null },
+            createdAt: { type: Date, default: Date.now },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
   },
   { _id: false }
 );

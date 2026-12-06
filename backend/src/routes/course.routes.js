@@ -15,6 +15,7 @@ router.get('/:id', course.getCourse);
 router.get('/:id/youtube', course.getCourseYouTube);
 router.post('/:id/youtube/sync', course.syncCourseYouTube);
 router.patch('/:id', course.updateCourse);
+router.post('/:id/playlist', course.createCoursePlaylist);
 router.delete('/:id', course.deleteCourse);
 router.post('/:id/thumbnail', course.uploadCourseThumbnail);
 router.post('/:id/publish', course.publishCourse);
@@ -29,5 +30,8 @@ router.delete('/:id/compilations/:compilationId', course.deleteCompilation);
 router.post('/:id/videos', course.addCourseVideos);
 router.delete('/:id/videos/:videoId', course.removeCourseVideo);
 router.put('/:id/videos/order', course.reorderCourseVideos);
+
+router.post('/:id/videos/:videoId/resources', course.addCourseLessonResource);
+router.delete('/:id/videos/:videoId/resources/:resourceIndex', course.deleteCourseLessonResource);
 
 export default router;

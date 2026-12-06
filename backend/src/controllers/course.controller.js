@@ -196,20 +196,28 @@ export const createCourse = asyncHandler(async (req, res) => {
   let playlistId = String(req.body?.playlistId || '').trim() || null;
   let playlistTitle = String(req.body?.playlistTitle || '').trim() || null;
 
+  let playlistWarning = null;
   // One playlist per course: create it now on the course channel. The
   // tokens of the account that owns that channel are used, not the ones of
   // whichever channel happens to be active.
   if (req.body?.createPlaylist && channel) {
-    const user = await User.findById(req.user._id).select(
-      '+youtube.accessToken +youtube.refreshToken +youtubeAccounts.accessToken +youtubeAccounts.refreshToken',
-    );
-    const accessToken = await getValidYouTubeAccessToken(user, channel.channelId);
-    const playlist = await createYouTubePlaylist(accessToken, {
-      title,
-      description: String(req.body?.description || '').trim(),
-    });
-    playlistId = playlist.id;
-    playlistTitle = playlist.title;
+    try {
+      const user = await User.findById(req.user._id).select(
+        '+youtube.accessToken +youtube.refreshToken +youtubeAccounts.accessToken +youtubeAccounts.refreshToken',
+      );
+      const accessToken = await getValidYouTubeAccessToken(user, channel.channelId);
+      const playlist = await createYouTubePlaylist(accessToken, {
+        title,
+        description: String(req.body?.description || '').trim(),
+      });
+      playlistId = playlist.id;
+      playlistTitle = playlist.title;
+    } catch (error) {
+      console.warn('[createCourse] playlist creation skipped:', error?.message);
+      playlistWarning = 'Course created, but YouTube playlist was not created. Reconnect YouTube token, then set playlist from the course page.';
+      playlistId = null;
+      playlistTitle = null;
+    }
   }
 
   const course = await Course.create({
@@ -231,7 +239,7 @@ export const createCourse = asyncHandler(async (req, res) => {
     })),
   });
 
-  res.status(201).json({ success: true, message: 'Course created', data: { course } });
+  res.status(201).json({ success: true, message: playlistWarning || 'Course created', data: { course, playlistWarning } });
 });
 
 // ---------- Courses: read ----------
@@ -267,6 +275,7 @@ export const getCourse = asyncHandler(async (req, res) => {
             youtubeVideoId: entry.youtubeVideoId,
             youtubeUrl: entry.youtubeUrl,
             publishedAt: entry.publishedAt,
+            resources: Array.isArray(entry.resources) ? entry.resources : [],
             video: populated
               ? {
                   _id: populated._id,
@@ -287,6 +296,30 @@ export const getCourse = asyncHandler(async (req, res) => {
 });
 
 // ---------- Courses: update ----------
+export const createCoursePlaylist = asyncHandler(async (req, res) => {
+  const course = await Course.findOne({ _id: req.params.id, owner: req.user._id });
+  if (!course) { const err = new Error('Course not found'); err.statusCode = 404; throw err; }
+  const channelId = String(req.body?.channelId || course.channelId || '').trim();
+  if (!channelId) { const err = new Error('Select a YouTube channel first'); err.statusCode = 400; throw err; }
+  const channel = await findUserChannel(req.user._id, channelId);
+  if (!channel) { const err = new Error('Channel not found'); err.statusCode = 404; throw err; }
+  const user = await User.findById(req.user._id).select('+youtube.accessToken +youtube.refreshToken +youtubeAccounts.accessToken +youtubeAccounts.refreshToken');
+  const accessToken = await getValidYouTubeAccessToken(user, channel.channelId);
+  const playlist = await createYouTubePlaylist(accessToken, {
+    title: course.title,
+    description: String(course.description || '').trim(),
+  });
+  course.channelId = channel.channelId;
+  course.channelTitle = channel.channelTitle || null;
+  course.channelLanguage = channel.language || null;
+  course.playlistId = playlist.id;
+  course.playlistTitle = playlist.title;
+  course.youtubePlaylistId = playlist.id;
+  course.youtubePlaylistUrl = `https://www.youtube.com/playlist?list=${playlist.id}`;
+  await course.save();
+  res.status(200).json({ success: true, message: 'Playlist created', data: { course, playlist } });
+});
+
 export const updateCourse = asyncHandler(async (req, res) => {
   const course = await Course.findOne({ _id: req.params.id, owner: req.user._id });
   if (!course) {
@@ -731,6 +764,18 @@ const buildCompilationDefaultMetadata = (compilation, course) => {
   const title = String(compilation?.title || course?.title || 'Course Compilation').slice(0, 100);
   const playlistUrl = course?.youtubePlaylistUrl || (course?.playlistId ? `https://www.youtube.com/playlist?list=${course.playlistId}` : '');
   const channelUrl = course?.channelId ? `https://www.youtube.com/channel/${course.channelId}` : '';
+
+  // Collect lesson resources for merged lessons.
+  const courseVideos = Array.isArray(course?.videos) ? course.videos : [];
+  const resourceLines = [];
+  for (const item of (compilation?.items || [])) {
+    const vid = String(item?.videoId?._id || item?.videoId || item?.video || '');
+    const match = courseVideos.find((v) => String(v?.video?._id || v?.video || v?.videoId || '') === vid);
+    const resources = Array.isArray(match?.resources) ? match.resources : [];
+    for (const r of resources) {
+      if (r?.url) resourceLines.push(`- ${item?.title || 'Lesson'}: ${r.title || 'Resource'} — ${r.url}`);
+    }
+  }
   const summary = `?? ?? ??? ??????? ????? ?????? ???? ??????? ?? ???? "${course?.title || ''}" ?? ????? ???? ???? ?????? ???????? ???????? ???? ?????.`;
 
   const tags = [
@@ -738,7 +783,7 @@ const buildCompilationDefaultMetadata = (compilation, course) => {
     compilation?.language,
     'course',
     'compilation',
-    '????_?????',
+    '????',
     '???',
     ...(lessonTitles.slice(0, 8) || []),
   ].filter(Boolean).map((t) => String(t || '').trim()).filter(Boolean);
@@ -752,14 +797,17 @@ const buildCompilationDefaultMetadata = (compilation, course) => {
   const descriptionParts = [
     summary,
     '',
-    chaptersText ? '?? ?????? / Chapters:' : null,
+    chaptersText ? '⏱️ الفصول / Chapters:' : null,
     chaptersText || null,
     '',
-    lessonTitles.length ? '?? ?????? ??????? ?? ??? ???????:' : null,
+    lessonTitles.length ? '📚 الدروس المدمجة في هذا الفيديو:' : null,
     ...lessonTitles.map((t, i) => `- ${i + 1}. ${t}`),
     '',
-    channelUrl ? `?? ????? ?? ?????? ??????? ???? ??????: ${channelUrl}` : '?? ????? ?? ?????? ??????? ???? ??????.',
-    playlistUrl ? `?? ???? ????? ????? ?????? ????? ???: ${playlistUrl}` : null,
+    resourceLines.length ? '🔗 ملفات/مصادر الدروس:' : null,
+    ...resourceLines,
+    resourceLines.length ? '' : null,
+    channelUrl ? `🔔 اشترك في القناة لمتابعة باقي الدروس: ${channelUrl}` : '🔔 اشترك في القناة لمتابعة باقي الدروس.',
+    playlistUrl ? `▶️ شاهد قائمة تشغيل الكورس كاملة هنا: ${playlistUrl}` : null,
     '',
     hashtags || null,
   ].filter((v) => v !== null && v !== undefined);
@@ -910,6 +958,62 @@ export const improveCompilationSeo = asyncHandler(async (req, res) => {
       },
     },
   });
+});
+
+export const addCourseLessonResource = asyncHandler(async (req, res) => {
+  const course = await Course.findOne({ _id: req.params.id, owner: req.user._id });
+  if (!course) { const err = new Error('Course not found'); err.statusCode = 404; throw err; }
+  const videoId = String(req.params.videoId || '');
+  const entry = (course.videos || []).find((v) => String(v.video?._id || v.video) === videoId);
+  if (!entry) { const err = new Error('Lesson not found in this course'); err.statusCode = 404; throw err; }
+
+  const kind = String(req.body?.kind || 'link').trim() === 'file' ? 'file' : 'link';
+  const title = String(req.body?.title || '').trim().slice(0, 200);
+  let url = String(req.body?.url || '').trim();
+  let provider = String(req.body?.provider || (kind === 'link' ? 'external' : 'local')).trim();
+  let mimeType = req.body?.mimeType ? String(req.body.mimeType) : null;
+  let sizeBytes = req.body?.sizeBytes ? Number(req.body.sizeBytes) : null;
+
+  const dataUrl = String(req.body?.fileDataUrl || '').trim();
+  if (kind === 'file' && dataUrl) {
+    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) { const err = new Error('A valid file data URL is required'); err.statusCode = 400; throw err; }
+    const buffer = Buffer.from(match[2], 'base64');
+    const safeName = String(req.body?.fileName || 'resource').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 120) || 'resource';
+    const saved = await saveBufferLocally({
+      buffer,
+      subdir: 'courses/resources',
+      originalName: safeName,
+      mimeType: match[1],
+    });
+    url = saved.url;
+    provider = 'local';
+    mimeType = match[1];
+    sizeBytes = buffer.length;
+  }
+
+  if (!url) { const err = new Error('Resource URL is required'); err.statusCode = 400; throw err; }
+
+  entry.resources = Array.isArray(entry.resources) ? entry.resources : [];
+  entry.resources.push({ title: title || (kind === 'file' ? 'File' : 'Link'), url, kind, provider, mimeType, sizeBytes, createdAt: new Date() });
+  await course.save();
+
+  res.status(201).json({ success: true, message: 'Resource added', data: { resources: entry.resources } });
+});
+
+export const deleteCourseLessonResource = asyncHandler(async (req, res) => {
+  const course = await Course.findOne({ _id: req.params.id, owner: req.user._id });
+  if (!course) { const err = new Error('Course not found'); err.statusCode = 404; throw err; }
+  const videoId = String(req.params.videoId || '');
+  const entry = (course.videos || []).find((v) => String(v.video?._id || v.video) === videoId);
+  if (!entry) { const err = new Error('Lesson not found in this course'); err.statusCode = 404; throw err; }
+  const idx = Number(req.params.resourceIndex);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= (entry.resources || []).length) {
+    const err = new Error('Resource not found'); err.statusCode = 404; throw err;
+  }
+  entry.resources.splice(idx, 1);
+  await course.save();
+  res.status(200).json({ success: true, message: 'Resource removed', data: { resources: entry.resources } });
 });
 
 export const uploadCompilationThumbnail = asyncHandler(async (req, res) => {

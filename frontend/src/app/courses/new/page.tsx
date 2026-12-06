@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, BookOpen, ImageIcon, Loader2, ListVideo, Plus } from "lucide-react";
+import { ArrowRight, BookOpen, ImageIcon, Loader2, Plus } from "lucide-react";
 import { AuthGuard } from "@/components/auth-guard";
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/lib/auth-context";
@@ -72,10 +72,7 @@ export default function CreateCoursePage() {
   const [playlistId, setPlaylistId] = useState("");
   const [createPlaylist, setCreatePlaylist] = useState(true);
 
-  const [videos, setVideos] = useState<VideoRow[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
   const [courses, setCourses] = useState<CourseRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [imageDataUrl, setImageDataUrl] = useState("");
   const [imagePreview, setImagePreview] = useState("");
@@ -97,22 +94,21 @@ export default function CreateCoursePage() {
 
   useEffect(() => {
     (async () => {
-      const [videoRes, courseRes, destRes] = await Promise.all([
-        api.get<{ items: VideoRow[] }>("/api/videos?limit=100"),
+      const [courseRes, destRes] = await Promise.all([
         api.get<{ items: CourseRow[] }>("/api/courses"),
         api.get<{ channels: ChannelOption[]; playlists: PlaylistOption[] }>(
           "/api/courses/destinations",
         ),
       ]);
-      if (videoRes.success) setVideos(videoRes.data?.items || []);
       if (courseRes.success) setCourses(courseRes.data?.items || []);
       if (destRes.success) {
         const list = destRes.data?.channels || [];
         setChannels(list);
         setPlaylists(destRes.data?.playlists || []);
         if (list.length > 0) setChannelId(list[0].channelId);
+      } else if (destRes.message) {
+        console.warn("[create-course] destinations unavailable:", destRes.message);
       }
-      setLoading(false);
     })();
   }, []);
 
@@ -126,41 +122,6 @@ export default function CreateCoursePage() {
   useEffect(() => {
     if (!languageTouched && channel?.language) setLanguage(channel.language);
   }, [channel, languageTouched]);
-
-  const hasVersion = (video: VideoRow, lang: string) =>
-    Boolean(
-      video.dubs?.some((dub) => dub.language === lang) ||
-        video.lessonVideos?.some(
-          (lesson) =>
-            lesson.language === lang && (lesson.source || "lesson") === "lesson",
-        ),
-    );
-
-  const selectedVideos = useMemo(
-    () =>
-      selected
-        .map((id) => videos.find((video) => video._id === id))
-        .filter(Boolean) as VideoRow[],
-    [selected, videos],
-  );
-
-  const toggleVideo = (id: string) => {
-    setSelected((current) =>
-      current.includes(id)
-        ? current.filter((value) => value !== id)
-        : [...current, id],
-    );
-  };
-
-  const move = (index: number, direction: -1 | 1) => {
-    setSelected((current) => {
-      const next = [...current];
-      const target = index + direction;
-      if (target < 0 || target >= next.length) return current;
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-  };
 
   const createCourse = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -177,9 +138,7 @@ export default function CreateCoursePage() {
       thumbnailDataUrl: imageDataUrl || undefined,
       channelId: channelId || undefined,
       playlistId: !createPlaylist && playlistId ? playlistId : undefined,
-      playlistTitle: !createPlaylist && playlistId ? playlistId : undefined,
       createPlaylist: createPlaylist && Boolean(channelId),
-      videoIds: selected,
     });
 
     if (res.success && res.data?.course) {
@@ -240,9 +199,7 @@ export default function CreateCoursePage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {loading ? (
-                  <p className="text-sm text-muted-foreground">Loading…</p>
-                ) : channels.length === 0 ? (
+                {channels.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     No YouTube channel connected yet. Connect one in Settings to
                     publish courses.
@@ -381,127 +338,6 @@ export default function CreateCoursePage() {
                       )}
                     </div>
                   </>
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Lessons</CardTitle>
-                <CardDescription>
-                  Pick the videos of the course. The order you select them in is
-                  the order they are played.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {loading ? (
-                  <p className="text-sm text-muted-foreground">Loading…</p>
-                ) : videos.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No videos yet. Upload your first video to build a course.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {videos.map((video) => {
-                      const index = selected.indexOf(video._id);
-                      const isSelected = index !== -1;
-                      const ready = hasVersion(video, language);
-                      return (
-                        <div
-                          key={video._id}
-                          className={cn(
-                            "flex items-center gap-3 rounded-lg border p-2.5 transition-colors",
-                            isSelected
-                              ? "border-primary/50 bg-primary/5"
-                              : "hover:bg-muted/50",
-                          )}
-                        >
-                          <input
-                            type="checkbox"
-                            id={`pick-${video._id}`}
-                            checked={isSelected}
-                            onChange={() => toggleVideo(video._id)}
-                            className="size-4 shrink-0 rounded border-slate-300 text-primary focus:ring-primary"
-                          />
-                          <label
-                            htmlFor={`pick-${video._id}`}
-                            className="min-w-0 flex-1 cursor-pointer"
-                          >
-                            <span className="block truncate text-sm font-medium">
-                              {video.title || "Untitled video"}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              {video.status}
-                              {video.durationSeconds
-                                ? ` • ${Math.round(video.durationSeconds)}s`
-                                : ""}
-                            </span>
-                          </label>
-                          {ready ? (
-                            <Badge
-                              variant="outline"
-                              className="shrink-0 text-[10px]"
-                            >
-                              <ListVideo className="size-3" />
-                              {language} ready
-                            </Badge>
-                          ) : isSelected ? (
-                            <Badge
-                              variant="secondary"
-                              className="shrink-0 text-[10px]"
-                            >
-                              needs {language} dub
-                            </Badge>
-                          ) : null}
-                          {isSelected && (
-                            <Badge variant="secondary" className="shrink-0">
-                              Lesson {index + 1}
-                            </Badge>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {selectedVideos.length > 0 && (
-                  <div className="space-y-2 rounded-lg border border-dashed p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Playing order
-                    </p>
-                    <ol className="space-y-1.5">
-                      {selectedVideos.map((video, index) => (
-                        <li key={video._id} className="flex items-center gap-2">
-                          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold">
-                            {index + 1}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-sm">
-                            {video.title}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={() => move(index, -1)}
-                            disabled={index === 0}
-                            aria-label={`Move ${video.title} up`}
-                          >
-                            ↑
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={() => move(index, 1)}
-                            disabled={index === selectedVideos.length - 1}
-                            aria-label={`Move ${video.title} down`}
-                          >
-                            ↓
-                          </Button>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
                 )}
               </CardContent>
             </Card>

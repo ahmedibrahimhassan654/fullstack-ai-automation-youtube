@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -37,6 +36,7 @@ import { Progress } from "@/components/ui/progress";
 import { LANGUAGES, languageLabel } from "@/lib/languages";
 import { cn } from "@/lib/utils";
 
+type LessonResource = { title?: string; url: string; kind?: 'link' | 'file'; provider?: string; mimeType?: string | null; sizeBytes?: number | null };
 type CourseVideo = {
   order: number;
   videoId?: string | null;
@@ -44,6 +44,7 @@ type CourseVideo = {
   youtubeVideoId?: string | null;
   youtubeUrl?: string | null;
   publishedAt?: string | null;
+  resources?: LessonResource[];
   video: {
     _id: string;
     title: string;
@@ -1031,6 +1032,47 @@ export default function CourseDetailClient({
     await load();
   };
 
+  const addLessonLink = async (videoId: string) => {
+    const url = window.prompt('ضع رابط الملف/الفيديو (Google Drive أو أي رابط):');
+    if (!url) return;
+    const title = window.prompt('اسم المورد (اختياري):') || 'Link';
+    const res = await api.post(`/api/courses/${id}/videos/${videoId}/resources`, { kind: 'link', url, title, provider: url.includes('drive.google.com') ? 'google-drive' : 'external' });
+    if (res.success) { toast.success('تمت إضافة الرابط.'); await load(); }
+    else toast.error(res.message || 'فشل إضافة الرابط.');
+  };
+
+  const uploadLessonFile = async (videoId: string, file?: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      const res = await api.post(`/api/courses/${id}/videos/${videoId}/resources`, {
+        kind: 'file',
+        title: file.name,
+        fileName: file.name,
+        fileDataUrl: dataUrl,
+        mimeType: file.type || null,
+        sizeBytes: file.size,
+      });
+      if (res.success) { toast.success('تم رفع الملف وإضافته للدرس.'); await load(); }
+      else toast.error(res.message || 'فشل رفع الملف.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const removeLessonResource = async (videoId: string, index: number) => {
+    if (!window.confirm('حذف هذا المورد من الدرس؟')) return;
+    const res = await api.delete(`/api/courses/${id}/videos/${videoId}/resources/${index}`);
+    if (res.success) { toast.success('تم حذف المورد.'); await load(); }
+    else toast.error(res.message || 'فشل حذف المورد.');
+  };
+
+  const createPlaylistNow = async () => {
+    const res = await api.post(`/api/courses/${id}/playlist`, { channelId: course?.channelId || undefined });
+    if (res.success) { toast.success(res.message || '?? ????? ?????? ????.'); await load(); await loadYouTube(); }
+    else toast.error(res.message || '??? ????? ?????? ????. ???? ?? ??? YouTube.');
+  };
+
   const removeVideo = async (
     videoId: string,
     opts?: { missing?: boolean; published?: boolean; order?: number },
@@ -1183,6 +1225,11 @@ export default function CourseDetailClient({
                       <p className="text-xs text-muted-foreground">
                         One playlist per course
                       </p>
+                      {!course.playlistId && !course.youtubePlaylistId && (
+                        <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void createPlaylistNow()}>
+                          ????? Playlist ??? YouTube
+                        </Button>
+                      )}
                     </div>
                   </div>
 
@@ -1816,11 +1863,10 @@ export default function CourseDetailClient({
                       <div className="flex items-start gap-3">
                         <div className="relative flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted">
                           {course.thumbnailUrl ? (
-                            <Image
-                              fill
+                            <img
                               src={course.thumbnailUrl}
                               alt="Course image"
-                              className="object-cover"
+                              className="absolute inset-0 h-full w-full object-cover"
                             />
                           ) : (
                             <ImageIcon className="size-6 text-muted-foreground" />
@@ -2295,6 +2341,27 @@ export default function CourseDetailClient({
                                     )}
                                   </div>
                                 )}
+                              <div className="mt-2 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[11px] text-muted-foreground">موارد الدرس:</span>
+                                  <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-[11px]" disabled={!entry.video?._id} onClick={() => entry.video?._id && void addLessonLink(entry.video._id)}>إضافة رابط</Button>
+                                  <label className={cn("inline-flex h-7 cursor-pointer items-center rounded-md border px-2 text-[11px]", !entry.video?._id && "pointer-events-none opacity-50")}>
+                                    رفع ملف
+                                    <input type="file" className="hidden" disabled={!entry.video?._id} onChange={(e) => { const f=e.target.files?.[0]; if (entry.video?._id) void uploadLessonFile(entry.video._id, f); e.currentTarget.value=''; }} />
+                                  </label>
+                                </div>
+                                {(entry.resources || []).length > 0 && (
+                                  <div className="flex flex-wrap gap-2">
+                                    {(entry.resources || []).map((r, rIdx) => (
+                                      <div key={rIdx} className="flex items-center gap-1 rounded border bg-muted/30 px-2 py-1 text-[11px]">
+                                        <a href={r.url} target="_blank" rel="noreferrer" className="max-w-[220px] truncate underline">{r.title || r.url}</a>
+                                        <span className="text-muted-foreground">({r.provider === 'google-drive' ? 'Drive' : r.kind})</span>
+                                        <button type="button" className="text-destructive" onClick={() => entry.video?._id && void removeLessonResource(entry.video._id, rIdx)}>?</button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                             <Button
                               variant="ghost"

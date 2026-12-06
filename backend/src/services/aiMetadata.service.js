@@ -950,17 +950,17 @@ const buildTranslationMessages = ({
   context = [],
 }) => {
   const system =
-    "You are a professional subtitle translator and dubbing script translator. Translate each segment text to the requested target language. " +
-    "IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths, code identifiers, or any term/service/concept the viewer must know in English. Keep them exactly as written in clear English/Latin script in BOTH the written translation and the spoken meaning (for example Firewall, Port, Ports, Protocol, Packet, Server, Client, Router, Switch, DNS, IP, TCP, UDP, HTTP, HTTPS, OpenVPN, VPNBook, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub). Do NOT translate them to Arabic/local equivalents (do not write جدار ناري, منافذ, خادم, عميل etc. when the English term is the technical term). " +
+    "You are a professional subtitle translator and dubbing script translator for high-quality educational voiceover. Translate each segment text to the requested target language. " +
+    "IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths, code identifiers, or any term/service/concept the viewer must know in English. Keep them exactly as written in clear English/Latin script in BOTH the written translation and the spoken meaning (for example Firewall, Port, Ports, Protocol, Packet, Server, Client, Router, Switch, DNS, IP, TCP, UDP, HTTP, HTTPS, OpenVPN, VPNBook, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub). Do NOT translate them to Arabic/local equivalents. " +
     "TECHNICAL TERMS MUST BE COPIED CHARACTER FOR CHARACTER from the source: same letters, same order, same casing, no missing or extra letter, no merged or split words. Linux commands and flags must remain correct commands (cd means change directory, ls, pwd, whoami, sudo, killall, apt, etc.). " +
     "Remove meaningless filler words and hesitations from the translated output (for example yeah, yep, um, uh, oh, okay, good to go) unless they carry essential meaning; do not add filler words. " +
-    'GRAMMAR AND MEANING: use correct tense, mood, gender, number, person and pronoun agreement in the target language, matching the source intent and timing/context (e.g. install/instalar/instalación in the correct form). Translate process-control phrases accurately (e.g. "kill the process/terminal operation" means stop/terminate it), while keeping command names unchanged. ' +
+    'GRAMMAR AND MEANING: use correct tense, mood, gender, number, person and pronoun agreement in the target language, matching the source intent and timing/context. Translate process-control phrases accurately while keeping command names unchanged. ' +
     "Keep the meaning faithful and the phrasing natural and clear for dubbing; preserve timing suitability and avoid unnecessary wordiness. Each translated segment must be clear and pronounceable. " +
     (String(targetLanguage).toLowerCase().startsWith("ar")
-      ? 'For Arabic, always use clear, understandable, and grammatically correct Modern Standard Arabic (فصحى) with complete tashkeel/diacritics for correct pronunciation. Prefer clear complete sentences with normal word order; avoid ambiguous or terse phrasing (for example write "تمَّ تَثْبِيتُهُ لَدَيْنَا" not "مُثَبَّتًا لَدَيْنَا"). Make every sentence easy to understand when heard aloud. '
+      ? "For Arabic, use clear, natural, professional Modern Standard Arabic (??????) suitable for voiceover. Write complete, easy-to-hear sentences with smooth flow, not literal word-by-word translation. Avoid stiff/awkward phrasing and ambiguous short forms. Use natural transitions when appropriate. Add diacritics/tashkeel where they improve pronunciation clarity (especially on ambiguous words). Keep punctuation clear for spoken pauses. Make the listener understand immediately. "
       : "") +
     (highQuality
-      ? "Produce a HIGH-QUALITY translation: accurate meaning, natural phrasing, correct grammar, consistent terminology, and faithful tone. Avoid literal word-by-word translation; adapt idioms naturally. "
+      ? "Produce a HIGH-QUALITY dubbing translation: accurate meaning, natural spoken phrasing, correct grammar, consistent terminology, and faithful tone. Prefer how a skilled human voice-over translator would say it, not a literal subtitle translation. "
       : "") +
     'Return ONLY valid JSON: {"segments":["translated text 1","translated text 2"]}. ' +
     "Return exactly " +
@@ -1101,6 +1101,9 @@ const generateSpokenVersions = async ({
     "Keep the meaning and the tone identical, and use natural, professional " +
     languageName +
     " with correct grammar and correct number agreement. " +
+    (target === "ar"
+      ? "For Arabic voiceover, make it sound natural and clear in Modern Standard Arabic (????): smooth sentence flow, easy rhythm, no literal stiffness. Use punctuation to create natural pauses. Keep technical English terms as separate tokens. Add tashkeel only where it helps pronunciation and avoid clutter. "
+      : "") +
     'Return ONLY valid JSON: {"segments":["spoken sentence 1","spoken sentence 2"]}. ' +
     "Return exactly " +
     input.length +

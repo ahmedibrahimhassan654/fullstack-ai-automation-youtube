@@ -113,6 +113,11 @@ const PRONUNCIATION_SUBS = [
   { pattern: /\bsudo\b/g, alias: "su do" },
   { pattern: /\bkillall\b/g, alias: "kill all" },
   { pattern: /\bFirefox\b/gi, alias: "Fire fox" },
+  { pattern: /\bVMware\b/gi, alias: "V M ware" },
+  { pattern: /\bVirtualBox\b/gi, alias: "Virtual Box" },
+  { pattern: /\bKali Linux\b/gi, alias: "Kali Linux" },
+  { pattern: /\bLinux\b/gi, alias: "Linux" },
+  { pattern: /\bWindows\b/gi, alias: "Windows" },
   { pattern: /\bMozilla\b/gi, alias: "Mozilla" },
   { pattern: /\bGitHub\b/gi, alias: "Git Hub" },
   { pattern: /\bJavaScript\b/gi, alias: "Java Script" },
@@ -610,6 +615,13 @@ const getPronAlias = (token) => {
   return null;
 };
 
+const addArabicSpeechBreaks = (xmlText) => {
+  return String(xmlText || "")
+    .replace(/([??])\s*/g, '$1 <break time="180ms"/> ')
+    .replace(/([.?!])\s*/g, '$1 <break time="260ms"/> ')
+    .replace(/(:)\s*/g, '$1 <break time="220ms"/> ');
+};
+
 const buildGoogleMixedLangSsml = (text, baseLanguageCode = "en-US") => {
   const value = String(text || "");
   if (!value.trim()) return "";
@@ -622,14 +634,18 @@ const buildGoogleMixedLangSsml = (text, baseLanguageCode = "en-US") => {
   let last = 0;
   let m;
   let used = false;
+  const isArabicBase = String(baseLanguageCode || "").toLowerCase().startsWith("ar");
+  const pushText = (chunk) => {
+    const escaped = escapeXml(chunk);
+    out += isArabicBase ? addArabicSpeechBreaks(escaped) : escaped;
+  };
   while ((m = tokenRe.exec(value))) {
-    const start = m.index;
-    const end = start + m[0].length;
-    if (start > last) out += escapeXml(value.slice(last, start));
+    const startIdx = m.index;
+    const endIdx = startIdx + m[0].length;
+    if (startIdx > last) pushText(value.slice(last, startIdx));
     const token = m[0];
     const spacedSeq = /\b(?:[A-Za-z0-9]\s+){2,}[A-Za-z0-9]\b/.test(token);
     if (spacedSeq) {
-      const chars = token.replace(/\s+/g, " ").trim().split(" ").join(", ");
       out += `<lang xml:lang="en-US"><say-as interpret-as="characters">${escapeXml(token.replace(/\s+/g, ""))}</say-as></lang>`;
       used = true;
     } else if (/[A-Za-z]/.test(token)) {
@@ -647,13 +663,13 @@ const buildGoogleMixedLangSsml = (text, baseLanguageCode = "en-US") => {
         }
       }
     } else {
-      out += escapeXml(token);
+      pushText(token);
     }
-    last = end;
+    last = endIdx;
   }
-  if (last < value.length) out += escapeXml(value.slice(last));
+  if (last < value.length) pushText(value.slice(last));
   out += `</speak>`;
-  return used || /<lang\b/.test(out) ? out : "";
+  return used || /<lang\b/.test(out) || isArabicBase ? out : "";
 };
 
 const synthesizeWithGoogleCloud = async (text, voiceName, options = {}) => {
@@ -681,7 +697,7 @@ const synthesizeWithGoogleCloud = async (text, voiceName, options = {}) => {
       body: JSON.stringify({
         input,
         voice: { languageCode, name },
-        audioConfig: { audioEncoding: "MP3", speakingRate: 1.0, pitch: 0.0 },
+        audioConfig: { audioEncoding: "MP3", speakingRate: String(languageCode || '').toLowerCase().startsWith('ar') ? 0.93 : 1.0, pitch: 0.0 },
       }),
     });
     const data = await res.json().catch(() => ({}));
