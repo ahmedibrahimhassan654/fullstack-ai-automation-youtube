@@ -1047,6 +1047,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
   const placed = [];
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
+    const nextSeg = segments[i + 1];
     const text = String(seg.spokenText || seg.text || '').trim();
     if (!text) continue;
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
@@ -1056,12 +1057,16 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     let dur = await getAudioDurationSeconds(raw);
     if (!dur) dur = estimateSpeechSeconds(text, language);
 
-    const slot = Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
+    const nextStart = Number(nextSeg?.start);
+    const slotEnd = Number.isFinite(nextStart) && nextStart > Number(seg.start || 0)
+      ? Math.max(0.4, nextStart - Number(seg.start || 0) - 0.05)
+      : Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
+    const slot = Math.max(0.4, slotEnd);
     let finalFile = raw;
     let finalDur = dur;
-    const safeMax = Math.max(0.5, slot * 0.96);
+    const safeMax = Math.max(0.5, slot * 0.98);
     if (dur > safeMax) {
-      const tempo = Math.min(1.35, Math.max(1.0, dur / safeMax));
+      const tempo = Math.min(1.45, Math.max(1.0, dur / safeMax));
       if (tempo > 1.02) {
         const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
         tempFiles.push(fitted);
@@ -1069,7 +1074,24 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
         if (finalDur > 0) finalFile = fitted;
       }
     }
-    placed.push({ startMs: Math.round((Number(seg.start) || 0) * 1000), file: finalFile, dur: finalDur || dur });
+    // Hard-trim to slot to prevent overlap into next cue.
+    const maxDur = Math.max(0.3, slot);
+    if ((finalDur || dur) > maxDur + 0.02) {
+      const trimmed = path.join(TEMP_DIR, `dub-mp3-trim-${fileId}-${language}-${i}-${Date.now()}.wav`);
+      tempFiles.push(trimmed);
+      await runFfmpeg([
+        '-y',
+        '-i', finalFile,
+        '-t', maxDur.toFixed(3),
+        '-af', 'afade=t=out:st=' + Math.max(0, maxDur - 0.03).toFixed(3) + ':d=0.03',
+        '-ac', '1',
+        '-ar', '24000',
+        trimmed,
+      ], { cwd: TEMP_DIR });
+      finalFile = trimmed;
+      finalDur = Math.min(finalDur || dur, maxDur);
+    }
+    placed.push({ startMs: Math.round((Number(seg.start) || 0) * 1000), file: finalFile, dur: finalDur || dur, maxDur });
     if (onProgress) await onProgress(Math.min(90, 35 + Math.round(((i + 1) / segments.length) * 55)));
   }
 
@@ -1087,10 +1109,12 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
   const mix = ['[base]'];
   placed.forEach((p, idx) => {
     const label = `c${idx}`;
-    filter.push(`[${idx + 1}:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono,adelay=${p.startMs}:all=1[${label}]`);
+    const delayMs = Math.max(0, Math.round(p.startMs));
+    const trimDur = Math.max(0.3, Number(p.maxDur || p.dur || 0.3)).toFixed(3);
+    filter.push(`[${idx + 1}:a]asetpts=PTS-STARTPTS,atrim=0:${trimDur},aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono,adelay=${delayMs}:all=1[${label}]`);
     mix.push(`[${label}]`);
   });
-  filter.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:normalize=0,volume=1.5[outa]`);
+  filter.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:normalize=0,volume=1.0[outa]`);
   args.push('-filter_complex', filter.join(';'), '-map', '[outa]', '-codec:a', 'libmp3lame', '-b:a', '192k', out);
 
   try {
