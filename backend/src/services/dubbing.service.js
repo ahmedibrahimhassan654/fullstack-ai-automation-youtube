@@ -964,6 +964,61 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
 
 
 
+
+const escapeXml = (str = "") => String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+const TECH_TERMS = { API:"A P I", REST:"REST", GraphQL:"Graph Q L", JSON:"JAY son", SQL:"S Q L", NoSQL:"No S Q L", Docker:"Docker", Kubernetes:"Kubernetes", Linux:"Linux", Bash:"Bash", Git:"Git", GitHub:"Git Hub", Node:"Node", "Node.js":"Node J S", React:"React", "Next.js":"Next J S", TypeScript:"Type Script", JavaScript:"Java Script", MongoDB:"Mongo D B", Redis:"Redis", HTTP:"H T T P", HTTPS:"H T T P S", URL:"U R L", CLI:"C L I", SSH:"S S H", msfconsole:"M S F console", Meterpreter:"Meter preter", Metasploit:"Metasploit" };
+const FILLER_WORDS = ["أمم","امم","آه","اه","إيه","ايه","um","uh","er","mmm"];
+const applyTechGlossary = (text) => {
+  let result = String(text || "");
+  const sortedKeys = Object.keys(TECH_TERMS).sort((a,b)=>b.length-a.length);
+  for (const term of sortedKeys) {
+    const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(?<![A-Za-z0-9_.-])${escapedTerm}(?![A-Za-z0-9_.-])`, "gi");
+    result = result.replace(regex, TECH_TERMS[term]);
+  }
+  return result;
+};
+const buildSsmlFromText = (rawText, { basePitch = 0, baseRate = 1.0, lang='ar-XA' } = {}) => {
+  let processed = String(rawText || "").trim();
+  processed = applyTechGlossary(processed);
+  const fillerPattern = new RegExp(`\\b(${FILLER_WORDS.join("|")})\\b[،,.…]*`, "gi");
+  processed = processed.replace(fillerPattern, (match) => {
+    const cleanWord = match.replace(/[،,.…]+$/g, "").trim();
+    return `[[FILLER:${cleanWord}]]`;
+  });
+  processed = processed.replace(/\.{2,}|…+/g, "[[BREAK:350ms]]");
+  processed = processed.replace(/([،,؛;])\s*/g, "$1[[BREAK:180ms]]");
+  processed = processed.replace(/([.!?؟!])\s*/g, "$1[[BREAK:280ms]]");
+  let xmlSafe = escapeXml(processed);
+  xmlSafe = xmlSafe.replace(/\[\[FILLER:([^\]]+)\]\]/g, (_m, word) => `<prosody rate="92%" pitch="-1st">${word}</prosody><break time="220ms"/>`);
+  xmlSafe = xmlSafe.replace(/\[\[BREAK:(\d+ms)\]\]/g, (_m, duration) => `<break time="${duration}"/>`);
+  let effectivePitch = basePitch;
+  let effectiveRate = baseRate;
+  const endsWithQuestion = /[؟?]\s*(?:<break[^>]*\/>)*\s*$/.test(xmlSafe);
+  const endsWithExclamation = /[!]\s*(?:<break[^>]*\/>)*\s*$/.test(xmlSafe);
+  if (endsWithQuestion) effectivePitch = Math.min(20, basePitch + 2.5);
+  else if (endsWithExclamation) { effectivePitch = Math.min(20, basePitch + 1.5); effectiveRate = Math.min(1.5, baseRate * 1.03); }
+  const pitchStr = `${effectivePitch >= 0 ? "+" : ""}${effectivePitch}st`;
+  const ratePercent = `${Math.round(effectiveRate * 100)}%`;
+  // wrap Latin tokens for clearer pronunciation
+  xmlSafe = xmlSafe.replace(/([A-Za-z][A-Za-z0-9+_.:-]*)/g, (m) => `<lang xml:lang="en-US">${m}</lang>`);
+  return `<speak><prosody pitch="${pitchStr}" rate="${ratePercent}">${xmlSafe}</prosody></speak>`;
+};
+
+const synthesizeGoogleSsmlToFile = async (ssml, voiceName, outFile) => {
+  if (!env.googleTtsApiKey) throw new Error("GOOGLE_TTS_API_KEY is not configured");
+  const name = String(voiceName || env.googleTtsVoice || "ar-XA-Wavenet-B").trim();
+  const languageCode = name.split("-").slice(0,2).join("-");
+  const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(env.googleTtsApiKey)}`;
+  const res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ input:{ ssml }, voice:{ languageCode, name }, audioConfig:{ audioEncoding:'MP3', speakingRate: 1.0, pitch: 0.0 } }) });
+  const data = await res.json().catch(()=> ({}));
+  if (!res.ok) throw new Error(data?.error?.message || `Google TTS failed (${res.status})`);
+  const buffer = Buffer.from(String(data.audioContent || ""), 'base64');
+  if (!buffer.length) throw new Error('Google TTS returned empty audio');
+  fs.writeFileSync(outFile, buffer);
+  return outFile;
+};
+
 export const generateDubbedMp3Track = async ({ video, language, voice = null, onProgress = null }) => {
   const fileId = String(video?._id || 'dub');
   const videoDuration = Math.max(0, Number(video?.durationSeconds) || 0);
@@ -985,10 +1040,8 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     throw err;
   }
 
-  const looksLikeEdge = /^[a-z]{2,3}-[A-Z]{2,4}-[A-Za-z]+Neural$/.test(String(voice || ''));
-  const looksLikeGoogle = !looksLikeEdge && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(voice || ''));
-  const provider = looksLikeEdge ? 'edge' : looksLikeGoogle ? 'google' : (voice ? 'elevenlabs' : (env.googleTtsApiKey ? 'google' : 'edge'));
-  const selectedVoice = voice || (looksLikeGoogle ? env.googleTtsVoice : (VOICES[language] || VOICES.en));
+  const looksLikeGoogle = /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(voice || ''));
+  const selectedVoice = looksLikeGoogle ? String(voice) : (String(voice || '').trim() || env.googleTtsVoice || 'ar-XA-Wavenet-B');
 
   const tempFiles = [];
   const placed = [];
@@ -996,15 +1049,9 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     const seg = segments[i];
     const text = String(seg.spokenText || seg.text || '').trim();
     if (!text) continue;
-    const tts = await synthesizeSpeech(text, selectedVoice, {
-      provider,
-      googleVoice: looksLikeGoogle ? selectedVoice : undefined,
-      elevenLabsVoiceId: provider === 'elevenlabs' ? selectedVoice : undefined,
-      mixedScript: false,
-    });
-    if (!tts?.buffer?.length) continue;
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
-    fs.writeFileSync(raw, tts.buffer);
+    const ssml = buildSsmlFromText(text, { basePitch: 0, baseRate: 1.0, lang: selectedVoice });
+    await synthesizeGoogleSsmlToFile(ssml, selectedVoice, raw);
     tempFiles.push(raw);
     let dur = await getAudioDurationSeconds(raw);
     if (!dur) dur = estimateSpeechSeconds(text, language);
@@ -1012,8 +1059,9 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     const slot = Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
     let finalFile = raw;
     let finalDur = dur;
-    if (dur > slot * 0.96) {
-      const tempo = Math.min(1.35, Math.max(1.0, dur / Math.max(0.3, slot * 0.96)));
+    const safeMax = Math.max(0.5, slot * 0.96);
+    if (dur > safeMax) {
+      const tempo = Math.min(1.35, Math.max(1.0, dur / safeMax));
       if (tempo > 1.02) {
         const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
         tempFiles.push(fitted);
@@ -1027,8 +1075,9 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
 
   if (!placed.length) throw new Error('No audio segments were generated');
 
-  const lastEnd = Math.max(videoDuration * 1000, ...segments.map((s) => Number(s.end || 0) * 1000), ...placed.map((p) => p.startMs + (p.dur * 1000)));
-  const finalLengthSec = ((lastEnd + 1000) / 1000).toFixed(3);
+  const lastCueEnd = Math.max(...segments.map((s) => Number(s.end || 0) * 1000), 0);
+  const detectedDurationMs = Math.max(videoDuration * 1000, lastCueEnd + 1000);
+  const finalLengthSec = (detectedDurationMs / 1000).toFixed(3);
   const out = path.join(TEMP_DIR, `dub-track-${fileId}-${language}-${Date.now()}.mp3`);
   tempFiles.push(out);
 
@@ -1041,7 +1090,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     filter.push(`[${idx + 1}:a]aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono,adelay=${p.startMs}|${p.startMs}[${label}]`);
     mix.push(`[${label}]`);
   });
-  filter.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:normalize=0,volume=1.2[outa]`);
+  filter.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:normalize=0,volume=1.5[outa]`);
   args.push('-filter_complex', filter.join(';'), '-map', '[outa]', '-codec:a', 'libmp3lame', '-b:a', '192k', out);
 
   try {
@@ -1055,7 +1104,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
       cloudinaryOptions: { resource_type: 'video', folder: `${env.cloudinaryFolder}/dubs`, use_filename: true, unique_filename: true, overwrite: false },
     });
     if (onProgress) await onProgress(100);
-    return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(lastEnd/1000) };
+    return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(detectedDurationMs/1000) };
   } finally {
     cleanup(tempFiles);
   }
