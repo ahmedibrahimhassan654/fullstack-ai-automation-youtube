@@ -285,6 +285,7 @@ export default function VideoDetailClient({
   const [dubMp3Result, setDubMp3Result] = useState<string | null>(null);
   const [dubMp3NoTrim, setDubMp3NoTrim] = useState(true);
   const [dubMp3AiRepair, setDubMp3AiRepair] = useState(false);
+  const [dubMp3DirectSrt, setDubMp3DirectSrt] = useState(true);
   const [uploadingDubSrt, setUploadingDubSrt] = useState(false);
   const [dubSrtFile, setDubSrtFile] = useState<File | null>(null);
   const [importingReference, setImportingReference] = useState(false);
@@ -1618,7 +1619,7 @@ export default function VideoDetailClient({
                           const looksLikeGoogle = !looksLikeEdge && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(dubEdgeVoice || ''));
                           const provider = selectedEleven ? 'elevenlabs' : (looksLikeEdge ? 'edge' : (looksLikeGoogle ? 'google' : (dubEdgeVoice ? 'elevenlabs' : 'google')));
                           const voiceName = selectedEleven?.name || selectedGoogle?.label || (looksLikeEdge ? dubEdgeVoice : (dubEdgeVoice || null));
-                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice, voiceName, provider, noTrim: dubMp3NoTrim, aiRepair: dubMp3AiRepair });
+                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice, voiceName, provider, noTrim: dubMp3NoTrim, aiRepair: dubMp3AiRepair, directSrt: dubMp3DirectSrt });
                           if (res.success) {
                             toast.success(res.message || "Dub MP3 generated.");
                             const url = (res.data as any)?.url;
@@ -1641,7 +1642,11 @@ export default function VideoDetailClient({
                       لا تقص الكلمات (إذا كانت الجملة تحتاج وقتًا أطول فسيُمدّد الصوت وقد يتداخل قليلًا مع الجملة التالية)
                     </label>
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <input type="checkbox" checked={dubMp3AiRepair} onChange={(e) => {
+                      <input type="checkbox" checked={dubMp3DirectSrt} onChange={(e) => setDubMp3DirectSrt(e.target.checked)} />
+                      استخدم ملف SRT المرفوع كما هو مباشرة (بدون تعديل/إعادة صياغة)
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <input type="checkbox" checked={dubMp3AiRepair} disabled={dubMp3DirectSrt} onChange={(e) => {
                         const checked = e.target.checked;
                         setDubMp3AiRepair(checked);
                         if (checked) toast.info('تم تفعيل AI Repair. عند الضغط على Generate Dub MP3 سيقوم النظام أولًا بمراجعة الترجمة وإصلاح المصطلحات/الترقيم، ثم ينشئ ملف MP3 وملف SRT النهائي. هذه الخطوة قد تستغرق وقتًا أطول — انتظر حتى تكتمل.', { persistent: true });
@@ -1649,7 +1654,7 @@ export default function VideoDetailClient({
                       AI Repair قبل التوليد (يقارن مع الإنجليزي ويصلح المصطلحات/الترقيم وينشئ SRT نهائي أوضح)
                     </label>
                     {generatingDubMp3 ? (
-                      <p className="text-xs text-muted-foreground">{dubMp3AiRepair ? 'جاري AI Repair ثم توليد ملف MP3 المدبلج... انتظر حتى تكتمل العملية.' : 'جاري توليد ملف MP3 المدبلج... قد يستغرق عدة دقائق حسب طول الفيديو.'}</p>
+                      <p className="text-xs text-muted-foreground">{dubMp3DirectSrt ? 'جاري توليد MP3 مباشرة من ملف SRT المرفوع كما هو...' : (dubMp3AiRepair ? 'جاري AI Repair ثم توليد ملف MP3 المدبلج... انتظر حتى تكتمل العملية.' : 'جاري توليد ملف MP3 المدبلج... قد يستغرق عدة دقائق حسب طول الفيديو.')}</p>
                     ) : null}
                     {dubMp3Result ? (
                       <a href={dubMp3Result} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل آخر ملف MP3 مدبلج</a>

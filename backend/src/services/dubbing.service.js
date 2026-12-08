@@ -1070,7 +1070,7 @@ const repairDubSegmentsFromReference = (segments = [], referenceSegments = []) =
   });
 };
 
-export const generateDubbedMp3Track = async ({ video, language, voice = null, noTrim = true, aiRepair = false, onProgress = null }) => {
+export const generateDubbedMp3Track = async ({ video, language, voice = null, noTrim = true, aiRepair = false, directSrt = false, onProgress = null }) => {
   const fileId = String(video?._id || 'dub');
   const videoDuration = Math.max(0, Number(video?.durationSeconds) || 0);
   let segments = normalizeSegmentTiming(
@@ -1087,7 +1087,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
 
   // Auto-repair technical terms/punctuation using original English reference when available.
   const referenceSegments = Array.isArray(video?.transcriptSegments) ? video.transcriptSegments : [];
-  if (aiRepair) {
+  if (!directSrt && aiRepair) {
     try {
       if (onProgress) await onProgress(38);
       const repaired = await repairDubTranslationSegmentsWithAI({ segments, referenceSegments, targetLanguage: language });
@@ -1103,7 +1103,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
       console.warn('[dub-mp3] AI repair failed, continuing with deterministic repair:', e?.message || e);
     }
   }
-  if (referenceSegments.length) {
+  if (!directSrt && referenceSegments.length) {
     segments = normalizeSegmentTiming(repairDubSegmentsFromReference(segments, referenceSegments), videoDuration);
   }
 
@@ -1157,7 +1157,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     const prevDur = prev ? (Number(prev.end) - Number(prev.start)) : 0;
     const segDur = Math.max(0.1, (Number(seg.end) || 0) - (Number(seg.start) || 0));
     const prevEndsSentence = /[.!?؟!…]$/.test(prevText);
-    const shouldMerge = prev && !prevEndsSentence && (prevDur + segDur) <= 14 && (countWords(prevText) + countWords(text)) <= 45;
+    const shouldMerge = !directSrt && prev && !prevEndsSentence && (prevDur + segDur) <= 14 && (countWords(prevText) + countWords(text)) <= 45;
     if (shouldMerge) {
       prev.end = Number(seg.end) || prev.end;
       prev.text = (prev.text + ' ' + text).replace(/\s+/g, ' ').trim();
@@ -1285,6 +1285,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     if (onProgress) await onProgress(100);
     // Save cleaned/final SRT used for dubbing (after auto-repair/grouping source alignment).
     let finalSrtUrl = null;
+    if (!directSrt) {
     try {
       const fmtTs = (sec = 0) => {
         const ms = Math.max(0, Math.round(Number(sec) * 1000));
@@ -1308,6 +1309,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
       });
       finalSrtUrl = srtStored.url;
     } catch {}
+    }
 
     const coveragePercent = expectedWords > 0 ? Math.round((Math.min(sentWords, expectedWords) / expectedWords) * 100) : 100;
     const qaReport = {
