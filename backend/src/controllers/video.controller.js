@@ -32,7 +32,7 @@ import {
   translatePublishMetadata,
   translateTranscriptSegments,
 } from "../services/aiMetadata.service.js";
-import { generateDubbedVideo } from "../services/dubbing.service.js";
+import { generateDubbedVideo, generateDubbedMp3Track } from "../services/dubbing.service.js";
 import { EDGE_VOICE_OPTIONS, VOICES, synthesizeSpeech } from "../services/tts.service.js";
 import { parseSubtitle } from "../services/subtitle.service.js";
 import { generateLessonVideo } from "../services/lessonVideo.service.js";
@@ -1039,6 +1039,17 @@ const runDubbing = async (videoId, language, elevenLabsVoiceId = null, edgeVoice
   }
 };
 
+
+
+export const dubVideoMp3 = asyncHandler(async (req, res) => {
+  const video = await Video.findById(req.params.id);
+  if (!video) { const err = new Error('Video not found'); err.statusCode = 404; throw err; }
+  if (!isOwnerOrAdminVideo(video, req.user)) { const err = new Error('Not authorized to dub this video'); err.statusCode = 403; throw err; }
+  const language = String(req.body?.language || video.targetLanguages?.[0] || video.transcriptLanguage || 'en').trim();
+  const voice = String(req.body?.voice || req.body?.voiceId || '').trim() || null;
+  const result = await generateDubbedMp3Track({ video, language, voice });
+  res.status(200).json({ success: true, message: 'Dubbed MP3 track generated', data: result });
+});
 export const dubVideo = asyncHandler(async (req, res) => {
   const video = await Video.findById(req.params.id);
   if (!video) {

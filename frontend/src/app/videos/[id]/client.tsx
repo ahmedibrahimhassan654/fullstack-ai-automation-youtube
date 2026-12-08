@@ -1539,6 +1539,22 @@ export default function VideoDetailClient({
                     <Button
                       variant="outline"
                       onClick={async () => {
+                        if (!video) return;
+                        const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice });
+                        if (res.success) {
+                          toast.success(res.message || "Dub MP3 generated.");
+                          const url = (res.data as any)?.url;
+                          if (url) window.open(url, "_blank");
+                        } else {
+                          toast.error(res.message || "Failed to generate MP3 dub.");
+                        }
+                      }}
+                    >
+                      Generate Dub MP3
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={async () => {
                         const res = await api.post<{ video: VideoDetail }>(
                           `/api/videos/${video._id}/translate`,
                           { language: dubLanguage },

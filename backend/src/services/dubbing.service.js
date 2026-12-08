@@ -962,3 +962,101 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
   }
 };
 
+
+
+export const generateDubbedMp3Track = async ({ video, language, voice = null, onProgress = null }) => {
+  const fileId = String(video?._id || 'dub');
+  const videoDuration = Math.max(0, Number(video?.durationSeconds) || 0);
+  const segments = normalizeSegmentTiming(
+    (await getTranslationSegments(video, language, async (ratio) => {
+      if (onProgress) await onProgress(Math.min(35, 10 + Math.round(ratio * 25)));
+    })).map((s) => ({
+      start: Math.max(0, Number(s.start) || 0),
+      end: Math.max(Number(s.end) || 0, (Number(s.start) || 0) + 0.1),
+      text: String(s.text || '').trim(),
+      spokenText: String(s.spokenText || s.text || '').trim(),
+    })),
+    videoDuration,
+  ).filter((s) => s.text || s.spokenText);
+
+  if (!segments.length) {
+    const err = new Error('No timed transcript segments available for dubbing');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const looksLikeEdge = /^[a-z]{2,3}-[A-Z]{2,4}-[A-Za-z]+Neural$/.test(String(voice || ''));
+  const looksLikeGoogle = !looksLikeEdge && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(voice || ''));
+  const provider = looksLikeEdge ? 'edge' : looksLikeGoogle ? 'google' : (voice ? 'elevenlabs' : (env.googleTtsApiKey ? 'google' : 'edge'));
+  const selectedVoice = voice || (looksLikeGoogle ? env.googleTtsVoice : (VOICES[language] || VOICES.en));
+
+  const tempFiles = [];
+  const placed = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const text = String(seg.spokenText || seg.text || '').trim();
+    if (!text) continue;
+    const tts = await synthesizeSpeech(text, selectedVoice, {
+      provider,
+      googleVoice: looksLikeGoogle ? selectedVoice : undefined,
+      elevenLabsVoiceId: provider === 'elevenlabs' ? selectedVoice : undefined,
+      mixedScript: false,
+    });
+    if (!tts?.buffer?.length) continue;
+    const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
+    fs.writeFileSync(raw, tts.buffer);
+    tempFiles.push(raw);
+    let dur = await getAudioDurationSeconds(raw);
+    if (!dur) dur = estimateSpeechSeconds(text, language);
+
+    const slot = Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
+    let finalFile = raw;
+    let finalDur = dur;
+    if (dur > slot * 0.96) {
+      const tempo = Math.min(1.35, Math.max(1.0, dur / Math.max(0.3, slot * 0.96)));
+      if (tempo > 1.02) {
+        const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
+        tempFiles.push(fitted);
+        finalDur = await applyTempo(raw, fitted, tempo);
+        if (finalDur > 0) finalFile = fitted;
+      }
+    }
+    placed.push({ startMs: Math.round((Number(seg.start) || 0) * 1000), file: finalFile, dur: finalDur || dur });
+    if (onProgress) await onProgress(Math.min(90, 35 + Math.round(((i + 1) / segments.length) * 55)));
+  }
+
+  if (!placed.length) throw new Error('No audio segments were generated');
+
+  const lastEnd = Math.max(videoDuration * 1000, ...segments.map((s) => Number(s.end || 0) * 1000), ...placed.map((p) => p.startMs + (p.dur * 1000)));
+  const finalLengthSec = ((lastEnd + 1000) / 1000).toFixed(3);
+  const out = path.join(TEMP_DIR, `dub-track-${fileId}-${language}-${Date.now()}.mp3`);
+  tempFiles.push(out);
+
+  const args = ['-y','-f','lavfi','-t',finalLengthSec,'-i','anullsrc=r=24000:cl=mono'];
+  for (const p of placed) args.push('-i', p.file);
+  const filter = ['[0:a]aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono[base]'];
+  const mix = ['[base]'];
+  placed.forEach((p, idx) => {
+    const label = `c${idx}`;
+    filter.push(`[${idx + 1}:a]aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono,adelay=${p.startMs}|${p.startMs}[${label}]`);
+    mix.push(`[${label}]`);
+  });
+  filter.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:normalize=0,volume=1.2[outa]`);
+  args.push('-filter_complex', filter.join(';'), '-map', '[outa]', '-codec:a', 'libmp3lame', '-b:a', '192k', out);
+
+  try {
+    await runFfmpeg(args, { cwd: TEMP_DIR });
+    const result = await storeFile({
+      filePath: out,
+      subdir: 'dubs',
+      originalName: path.basename(out),
+      mimeType: 'audio/mpeg',
+      preferLocal: env.storageProvider === 'local' || isLocalStorage(video),
+      cloudinaryOptions: { resource_type: 'video', folder: `${env.cloudinaryFolder}/dubs`, use_filename: true, unique_filename: true, overwrite: false },
+    });
+    if (onProgress) await onProgress(100);
+    return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(lastEnd/1000) };
+  } finally {
+    cleanup(tempFiles);
+  }
+};
