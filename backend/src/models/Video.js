@@ -97,6 +97,21 @@ const dubSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const dubAudioTrackSchema = new mongoose.Schema(
+  {
+    language: { type: String, required: true },
+    url: { type: String, required: true },
+    storagePath: { type: String, default: null },
+    storageProvider: { type: String, enum: ['cloudinary', 'local'], default: 'cloudinary' },
+    durationSeconds: { type: Number, default: 0 },
+    voice: { type: String, default: null },
+    voiceName: { type: String, default: null },
+    provider: { type: String, default: null },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const lessonVideoSchema = new mongoose.Schema(
   {
     language: { type: String, required: true },
@@ -240,6 +255,8 @@ const videoSchema = new mongoose.Schema(
     subtitles: { type: [subtitleSchema], default: [] },
     // Auto-dubbed video variants (video with replaced voice track).
     dubs: { type: [dubSchema], default: [] },
+    // Generated dubbed MP3 audio tracks (for YouTube audio track upload / download).
+    dubAudioTracks: { type: [dubAudioTrackSchema], default: [] },
     lessonVideos: { type: [lessonVideoSchema], default: [] },
     lessonGeneration: {
       language: { type: String, default: null },

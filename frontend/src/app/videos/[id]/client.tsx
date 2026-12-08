@@ -53,6 +53,17 @@ type Dub = {
   subtitlesBurned?: boolean;
   createdAt?: string;
 };
+
+type DubAudioTrack = {
+  language: string;
+  url: string;
+  voice?: string;
+  voiceName?: string;
+  provider?: string;
+  durationSeconds?: number;
+  storageProvider?: string;
+  createdAt?: string;
+};
 type DubbingState = {
   language?: string | null;
   status?: "idle" | "processing" | "completed" | "failed";
@@ -122,6 +133,7 @@ type VideoDetail = {
   youtubeUrl?: string | null;
   lastError?: { message?: string } | null;
   dubs?: Dub[];
+  dubAudioTracks?: DubAudioTrack[];
   dubbing?: DubbingState;
   lessonVideos?: LessonVideo[];
   lessonGeneration?: LessonGenerationState;
@@ -1550,11 +1562,18 @@ export default function VideoDetailClient({
                         setGeneratingDubMp3(true);
                         setDubMp3Result(null);
                         try {
-                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice });
+                          const selectedEleven = elevenVoices.find((v) => v.voice_id === dubEdgeVoice);
+                          const selectedGoogle = (googleVoiceOptionsByLang[dubLanguage] || []).find((v) => v.name === dubEdgeVoice);
+                          const looksLikeEdge = /^[a-z]{2,3}-[A-Z]{2,4}-[A-Za-z]+Neural$/.test(String(dubEdgeVoice || ''));
+                          const looksLikeGoogle = !looksLikeEdge && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(dubEdgeVoice || ''));
+                          const provider = selectedEleven ? 'elevenlabs' : (looksLikeEdge ? 'edge' : (looksLikeGoogle ? 'google' : (dubEdgeVoice ? 'elevenlabs' : 'google')));
+                          const voiceName = selectedEleven?.name || selectedGoogle?.label || (looksLikeEdge ? dubEdgeVoice : (dubEdgeVoice || null));
+                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice, voiceName, provider });
                           if (res.success) {
                             toast.success(res.message || "Dub MP3 generated.");
                             const url = (res.data as any)?.url;
                             if (url) { setDubMp3Result(url); window.open(url, "_blank"); }
+                            if ((res.data as any)?.video) setVideo((res.data as any).video);
                           } else {
                             toast.error(res.message || "Failed to generate MP3 dub.");
                           }
@@ -1572,6 +1591,30 @@ export default function VideoDetailClient({
                     ) : null}
                     {dubMp3Result ? (
                       <a href={dubMp3Result} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل آخر ملف MP3 مدبلج</a>
+                    ) : null}
+
+                    {Array.isArray((video as any).dubAudioTracks) && (video as any).dubAudioTracks.length > 0 ? (
+                      <div className="space-y-2 rounded-md border p-3">
+                        <p className="text-sm font-medium">ملفات MP3 المدبلجة</p>
+                        <div className="space-y-2">
+                          {((video as any).dubAudioTracks as DubAudioTrack[]).map((track, idx) => (
+                            <div key={`${track.language}-${track.createdAt || idx}-${track.url}`} className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/20 p-2 text-sm">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Badge variant="secondary">{track.language}</Badge>
+                                  {track.provider ? <Badge variant="outline">{track.provider}</Badge> : null}
+                                  {track.voiceName || track.voice ? <span className="text-xs text-muted-foreground">Voice: {track.voiceName || track.voice}</span> : null}
+                                </div>
+                                <div className="text-xs text-muted-foreground">
+                                  {track.createdAt ? new Date(track.createdAt).toLocaleString() : '—'}
+                                  {typeof track.durationSeconds === 'number' && track.durationSeconds > 0 ? ` • ${Math.round(track.durationSeconds)}s` : ''}
+                                </div>
+                              </div>
+                              <a href={track.url} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل / تشغيل MP3</a>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     ) : null}
                     <Button
                       variant="outline"

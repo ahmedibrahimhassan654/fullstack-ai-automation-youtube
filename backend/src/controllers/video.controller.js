@@ -1047,8 +1047,25 @@ export const dubVideoMp3 = asyncHandler(async (req, res) => {
   if (!isOwnerOrAdminVideo(video, req.user)) { const err = new Error('Not authorized to dub this video'); err.statusCode = 403; throw err; }
   const language = String(req.body?.language || video.targetLanguages?.[0] || video.transcriptLanguage || 'en').trim();
   const voice = String(req.body?.voice || req.body?.voiceId || '').trim() || null;
+  const voiceName = String(req.body?.voiceName || '').trim() || null;
+  const provider = String(req.body?.provider || '').trim() || null;
   const result = await generateDubbedMp3Track({ video, language, voice });
-  res.status(200).json({ success: true, message: 'Dubbed MP3 track generated', data: result });
+  const track = {
+    language,
+    url: result.url,
+    storagePath: result.storagePath || null,
+    storageProvider: result.storageProvider || 'local',
+    durationSeconds: Number(result.durationSeconds) || 0,
+    voice: result.voice || voice || null,
+    voiceName: voiceName || result.voice || voice || null,
+    provider: provider || (result.voice && /^[a-z]{2,3}-[A-Z]{2}-/.test(String(result.voice)) ? 'google' : (result.voice ? 'elevenlabs' : null)),
+    createdAt: new Date(),
+  };
+  video.dubAudioTracks = Array.isArray(video.dubAudioTracks) ? video.dubAudioTracks : [];
+  video.dubAudioTracks.unshift(track);
+  await video.save();
+  emitVideoProgress(video);
+  res.status(200).json({ success: true, message: 'Dubbed MP3 track generated', data: { ...result, track, video: await Video.findById(video._id).lean() } });
 });
 export const dubVideo = asyncHandler(async (req, res) => {
   const video = await Video.findById(req.params.id);
