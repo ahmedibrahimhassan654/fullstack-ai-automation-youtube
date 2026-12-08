@@ -1576,6 +1576,7 @@ export default function VideoDetailClient({
                         if (!video) return;
                         setGeneratingDubMp3(true);
                         setDubMp3Result(null);
+                        if (dubMp3AiRepair) toast.info('AI Repair شغال الآن... استنى لحد ما يخلص ثم يبدأ/يكمل توليد MP3.');
                         try {
                           const selectedEleven = elevenVoices.find((v) => v.voice_id === dubEdgeVoice);
                           const selectedGoogle = (googleVoiceOptionsByLang[dubLanguage] || []).find((v) => v.name === dubEdgeVoice);
@@ -1599,18 +1600,22 @@ export default function VideoDetailClient({
                         }
                       }}
                     >
-                      {generatingDubMp3 ? (<><Loader2 className="mr-2 h-4 w-4 animate-spin" />Generating MP3…</>) : "Generate Dub MP3"}
+                      {generatingDubMp3 ? (<><Loader2 className="mr-2 h-4 w-4 animate-spin" />{dubMp3AiRepair ? 'AI Repair + Generating MP3…' : 'Generating MP3…'}</>) : "Generate Dub MP3"}
                     </Button>
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
                       <input type="checkbox" checked={dubMp3NoTrim} onChange={(e) => setDubMp3NoTrim(e.target.checked)} />
                       لا تقص الكلمات (إذا كانت الجملة تحتاج وقتًا أطول فسيُمدّد الصوت وقد يتداخل قليلًا مع الجملة التالية)
                     </label>
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <input type="checkbox" checked={dubMp3AiRepair} onChange={(e) => setDubMp3AiRepair(e.target.checked)} />
+                      <input type="checkbox" checked={dubMp3AiRepair} onChange={(e) => {
+                        const checked = e.target.checked;
+                        setDubMp3AiRepair(checked);
+                        if (checked) toast.info('تم تفعيل AI Repair: سيعمل أثناء الضغط على Generate Dub MP3 وقد يستغرق وقتًا أطول.');
+                      }} />
                       AI Repair قبل التوليد (يقارن مع الإنجليزي ويصلح المصطلحات/الترقيم وينشئ SRT نهائي أوضح)
                     </label>
                     {generatingDubMp3 ? (
-                      <p className="text-xs text-muted-foreground">جاري توليد ملف MP3 المدبلج... قد يستغرق عدة دقائق حسب طول الفيديو.</p>
+                      <p className="text-xs text-muted-foreground">{dubMp3AiRepair ? 'جاري AI Repair ثم توليد ملف MP3 المدبلج... انتظر حتى تكتمل العملية.' : 'جاري توليد ملف MP3 المدبلج... قد يستغرق عدة دقائق حسب طول الفيديو.'}</p>
                     ) : null}
                     {dubMp3Result ? (
                       <a href={dubMp3Result} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل آخر ملف MP3 مدبلج</a>
