@@ -966,7 +966,7 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
 
 
 const escapeXml = (str = "") => String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
-const TECH_TERMS = { API:"A P I", REST:"REST", GraphQL:"Graph Q L", JSON:"JAY son", SQL:"S Q L", NoSQL:"No S Q L", Docker:"Docker", Kubernetes:"Kubernetes", Linux:"Linux", Bash:"Bash", Git:"Git", GitHub:"Git Hub", Node:"Node", "Node.js":"Node J S", React:"React", "Next.js":"Next J S", TypeScript:"Type Script", JavaScript:"Java Script", MongoDB:"Mongo D B", Redis:"Redis", HTTP:"H T T P", HTTPS:"H T T P S", URL:"U R L", CLI:"C L I", SSH:"S S H", msfconsole:"M S F console", Meterpreter:"Meter preter", Metasploit:"Metasploit" };
+const TECH_TERMS = { API:"إيه بي آي", REST:"رست", GraphQL:"جراف كيو إل", JSON:"جيسون", SQL:"إس كيو إل", NoSQL:"نو إس كيو إل", Docker:"دوكر", Kubernetes:"كوبرنيتيس", Linux:"لينكس", Bash:"باش", Git:"جيت", GitHub:"جيت هب", Node:"نود", "Node.js":"نود جي إس", React:"ريأكت", "Next.js":"نكست جي إس", TypeScript:"تايب سكريبت", JavaScript:"جافا سكريبت", MongoDB:"مونجو دي بي", Redis:"ريديس", HTTP:"إتش تي تي بي", HTTPS:"إتش تي تي بي إس", URL:"يو آر إل", CLI:"سي إل آي", SSH:"إس إس إتش", MAC:"ماك", WEP:"ويب", "WPA2":"دبليو بي إيه 2", "WPA3":"دبليو بي إيه 3", WPA:"دبليو بي إيه", WiFi:"واي فاي", "Wi-Fi":"واي فاي", IP:"آي بي", DNS:"دي إن إس", msfconsole:"إم إس إف كونسول", Meterpreter:"ميتر بريتر", Metasploit:"ميتاسبلويت" };
 const FILLER_WORDS = ["أمم","امم","آه","اه","إيه","ايه","um","uh","er","mmm"];
 const applyTechGlossary = (text) => {
   let result = String(text || "");
@@ -1072,23 +1072,48 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     return out.replace(/\s+/g, ' ').trim();
   };
 
+  // Group fragmented cues into natural sentences for clearer, less-robotic dubbing.
+  const groups = [];
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
-    const nextSeg = segments[i + 1];
-    const sourceText = cleanCueText(seg.text || seg.spokenText || '');
     const text = cleanCueText(seg.spokenText || seg.text || '');
+    if (!text) { skippedCues += 1; expectedWords += countWords(cleanCueText(seg.text || seg.spokenText || '')); continue; }
+    const prev = groups[groups.length - 1];
+    const prevText = prev?.text || '';
+    const prevDur = prev ? (Number(prev.end) - Number(prev.start)) : 0;
+    const segDur = Math.max(0.1, (Number(seg.end) || 0) - (Number(seg.start) || 0));
+    const prevEndsSentence = /[.!?؟!…]$/.test(prevText);
+    const shouldMerge = prev && !prevEndsSentence && (prevDur + segDur) <= 14 && (countWords(prevText) + countWords(text)) <= 45;
+    if (shouldMerge) {
+      prev.end = Number(seg.end) || prev.end;
+      prev.text = (prev.text + ' ' + text).replace(/\s+/g, ' ').trim();
+      prev.sourceText = ((prev.sourceText || '') + ' ' + cleanCueText(seg.text || seg.spokenText || '')).replace(/\s+/g, ' ').trim();
+    } else {
+      groups.push({
+        start: Number(seg.start) || 0,
+        end: Number(seg.end) || 0,
+        text,
+        sourceText: cleanCueText(seg.text || seg.spokenText || ''),
+      });
+    }
+  }
+
+  for (let i = 0; i < groups.length; i += 1) {
+    const seg = groups[i];
+    const nextSeg = groups[i + 1];
+    const text = cleanCueText(seg.text || '');
+    const sourceText = cleanCueText(seg.sourceText || seg.text || '');
     expectedWords += countWords(sourceText || text);
     if (!text) { skippedCues += 1; continue; }
+
     const nextStart = Number(nextSeg?.start);
     const cueDur = Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
-    // Allow slight overflow into gap before next cue, but avoid hard clipping when possible.
     const maxAllowed = Number.isFinite(nextStart) && nextStart > Number(seg.start || 0)
       ? Math.max(cueDur, nextStart - Number(seg.start || 0) - 0.08)
-      : Math.max(cueDur, cueDur + 1.5);
+      : Math.max(cueDur, cueDur + 2.0);
     const words = countWords(text);
     const naturalWps = /[\u0600-\u06FF]/.test(text) ? 2.1 : 2.6;
-    // Keep speech intelligible; when noTrim is enabled we prefer slight overlap over extreme speed.
-    const maxRate = noTrim ? 1.25 : 1.45;
+    const maxRate = noTrim ? 1.2 : 1.4;
     const neededRate = words > 0 ? Math.min(maxRate, Math.max(1.0, (words / Math.max(0.4, cueDur)) / naturalWps)) : 1.0;
 
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
@@ -1119,7 +1144,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     let finalDur = dur;
     const safeMax = Math.max(0.5, maxAllowed);
     if (dur > safeMax) {
-      const maxTempo = noTrim ? 1.25 : 1.6;
+      const maxTempo = noTrim ? 1.2 : 1.5;
       const tempo = Math.min(maxTempo, Math.max(1.0, dur / safeMax));
       if (tempo > 1.02) {
         const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
@@ -1128,7 +1153,6 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
         if (finalDur > 0) { finalFile = fitted; compressedCues += 1; }
       }
     }
-    // Trim only when it would collide with next cue.
     const hardMax = Math.max(0.3, maxAllowed);
     if (!noTrim && (finalDur || dur) > hardMax + 0.02) {
       const trimmed = path.join(TEMP_DIR, `dub-mp3-trim-${fileId}-${language}-${i}-${Date.now()}.wav`);
@@ -1148,7 +1172,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     }
     generatedCues += 1;
     placed.push({ startMs: Math.round((Number(seg.start) || 0) * 1000), file: finalFile, dur: finalDur || dur, maxDur: hardMax });
-    if (onProgress) await onProgress(Math.min(90, 35 + Math.round(((i + 1) / segments.length) * 55)));
+    if (onProgress) await onProgress(Math.min(90, 35 + Math.round(((i + 1) / groups.length) * 55)));
   }
 
   if (!placed.length) throw new Error('No audio segments were generated');
