@@ -62,6 +62,18 @@ type DubAudioTrack = {
   provider?: string;
   durationSeconds?: number;
   storageProvider?: string;
+  qaReport?: {
+    expectedCues?: number;
+    generatedCues?: number;
+    skippedCues?: number;
+    expectedWords?: number;
+    sentWords?: number;
+    coveragePercent?: number;
+    compressedCues?: number;
+    trimmedCues?: number;
+    mode?: string;
+    note?: string;
+  } | null;
   createdAt?: string;
 };
 type DubbingState = {
@@ -1609,6 +1621,20 @@ export default function VideoDetailClient({
                                   {track.createdAt ? new Date(track.createdAt).toLocaleString() : '—'}
                                   {typeof track.durationSeconds === 'number' && track.durationSeconds > 0 ? ` • ${Math.round(track.durationSeconds)}s` : ''}
                                 </div>
+                                {track.qaReport ? (
+                                  <div className="text-xs text-muted-foreground space-y-0.5">
+                                    <div>
+                                      تغطية النص: <span className={Number(track.qaReport.coveragePercent) === 100 ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>{track.qaReport.coveragePercent ?? 0}%</span>
+                                      {` • كلمات ملف الترجمة: ${track.qaReport.expectedWords ?? 0} • كلمات أُرسلت للصوت: ${track.qaReport.sentWords ?? 0}`}
+                                    </div>
+                                    <div>
+                                      {`Cues: ${track.qaReport.generatedCues ?? 0}/${track.qaReport.expectedCues ?? 0}`}
+                                      {Number(track.qaReport.skippedCues) > 0 ? ` • متخطاة: ${track.qaReport.skippedCues}` : ''}
+                                      {Number(track.qaReport.compressedCues) > 0 ? ` • مضغوطة: ${track.qaReport.compressedCues}` : ''}
+                                      {Number(track.qaReport.trimmedCues) > 0 ? ` • مقصوصة: ${track.qaReport.trimmedCues}` : ''}
+                                    </div>
+                                  </div>
+                                ) : null}
                               </div>
                               <a href={track.url} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل / تشغيل MP3</a>
                             </div>

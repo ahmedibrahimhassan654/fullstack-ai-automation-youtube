@@ -1046,6 +1046,20 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
 
   const tempFiles = [];
   const placed = [];
+  const countWords = (value = '') => {
+    const tokens = String(value || '')
+      .replace(/[^\p{L}\p{N}\s'-]+/gu, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    return tokens.length;
+  };
+  let expectedWords = 0;
+  let sentWords = 0;
+  let generatedCues = 0;
+  let skippedCues = 0;
+  let compressedCues = 0;
+  let trimmedCues = 0;
   const cleanCueText = (value = '') => {
     let out = String(value || '');
     // Remove SRT/VTT timing lines if they leaked into text.
@@ -1060,8 +1074,11 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
     const nextSeg = segments[i + 1];
+    const sourceText = cleanCueText(seg.text || seg.spokenText || '');
     const text = cleanCueText(seg.spokenText || seg.text || '');
-    if (!text) continue;
+    expectedWords += countWords(sourceText || text);
+    if (!text) { skippedCues += 1; continue; }
+    sentWords += countWords(text);
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
     if (provider === 'google') {
       const ssml = buildSsmlFromText(text, { basePitch: 0, baseRate: 1.0, lang: selectedVoice });
@@ -1094,7 +1111,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
         const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
         tempFiles.push(fitted);
         finalDur = await applyTempo(raw, fitted, tempo);
-        if (finalDur > 0) finalFile = fitted;
+        if (finalDur > 0) { finalFile = fitted; compressedCues += 1; }
       }
     }
     // Hard-trim to slot to prevent overlap into next cue.
@@ -1113,7 +1130,9 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
       ], { cwd: TEMP_DIR });
       finalFile = trimmed;
       finalDur = Math.min(finalDur || dur, maxDur);
+      trimmedCues += 1;
     }
+    generatedCues += 1;
     placed.push({ startMs: Math.round((Number(seg.start) || 0) * 1000), file: finalFile, dur: finalDur || dur, maxDur });
     if (onProgress) await onProgress(Math.min(90, 35 + Math.round(((i + 1) / segments.length) * 55)));
   }
@@ -1151,7 +1170,20 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
       cloudinaryOptions: { resource_type: 'video', folder: `${env.cloudinaryFolder}/dubs`, use_filename: true, unique_filename: true, overwrite: false },
     });
     if (onProgress) await onProgress(100);
-    return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(detectedDurationMs/1000) };
+    const coveragePercent = expectedWords > 0 ? Math.round((Math.min(sentWords, expectedWords) / expectedWords) * 100) : 100;
+    const qaReport = {
+      expectedCues: segments.length,
+      generatedCues,
+      skippedCues,
+      expectedWords,
+      sentWords,
+      coveragePercent,
+      compressedCues,
+      trimmedCues,
+      mode: 'text-coverage', // compares uploaded translation text sent to TTS; audio ASR verification not included
+      note: 'مقارنة تغطية نص الترجمة المرفوع مع النص الذي تم إرساله فعليًا لتوليد الصوت. ليست تفريغًا صوتيًا (ASR).',
+    };
+    return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(detectedDurationMs/1000), qaReport };
   } finally {
     cleanup(tempFiles);
   }

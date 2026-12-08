@@ -1059,6 +1059,7 @@ export const dubVideoMp3 = asyncHandler(async (req, res) => {
     voice: result.voice || voice || null,
     voiceName: voiceName || result.voice || voice || null,
     provider: provider || (result.voice && /^[a-z]{2,3}-[A-Z]{2}-/.test(String(result.voice)) ? 'google' : (result.voice ? 'elevenlabs' : null)),
+    qaReport: result.qaReport || null,
     createdAt: new Date(),
   };
   video.dubAudioTracks = Array.isArray(video.dubAudioTracks) ? video.dubAudioTracks : [];
