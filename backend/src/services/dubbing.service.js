@@ -1079,7 +1079,6 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     const text = cleanCueText(seg.spokenText || seg.text || '');
     expectedWords += countWords(sourceText || text);
     if (!text) { skippedCues += 1; continue; }
-    sentWords += countWords(text);
     const nextStart = Number(nextSeg?.start);
     const cueDur = Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
     // Allow slight overflow into gap before next cue, but avoid hard clipping when possible.
@@ -1087,13 +1086,17 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
       ? Math.max(cueDur, nextStart - Number(seg.start || 0) - 0.08)
       : Math.max(cueDur, cueDur + 1.5);
     const words = countWords(text);
-    const naturalWps = /[\u0600-\u06FF]/.test(text) ? 2.2 : 2.6;
-    const neededRate = words > 0 ? Math.min(1.6, Math.max(1.0, (words / Math.max(0.4, cueDur)) / naturalWps)) : 1.0;
+    const naturalWps = /[\u0600-\u06FF]/.test(text) ? 2.1 : 2.6;
+    // Keep speech intelligible; when noTrim is enabled we prefer slight overlap over extreme speed.
+    const maxRate = noTrim ? 1.25 : 1.45;
+    const neededRate = words > 0 ? Math.min(maxRate, Math.max(1.0, (words / Math.max(0.4, cueDur)) / naturalWps)) : 1.0;
 
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
+    let synthesized = false;
     if (provider === 'google') {
       const ssml = buildSsmlFromText(text, { basePitch: 0, baseRate: 1.0, lang: selectedVoice });
       await synthesizeGoogleSsmlToFile(ssml, selectedVoice, raw, { speakingRate: neededRate });
+      synthesized = true;
     } else {
       const tts = await synthesizeSpeech(text, selectedVoice, {
         provider,
@@ -1101,9 +1104,13 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
         elevenLabsVoiceId: provider === 'elevenlabs' ? selectedVoice : undefined,
         mixedScript: /[A-Za-z]/.test(text) && /[\u0600-\u06FF]/.test(text),
       });
-      if (!tts?.buffer?.length) continue;
-      fs.writeFileSync(raw, tts.buffer);
+      if (tts?.buffer?.length) {
+        fs.writeFileSync(raw, tts.buffer);
+        synthesized = true;
+      }
     }
+    if (!synthesized) { skippedCues += 1; continue; }
+    sentWords += countWords(text);
     tempFiles.push(raw);
     let dur = await getAudioDurationSeconds(raw);
     if (!dur) dur = estimateSpeechSeconds(text, language);
@@ -1112,7 +1119,8 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     let finalDur = dur;
     const safeMax = Math.max(0.5, maxAllowed);
     if (dur > safeMax) {
-      const tempo = Math.min(1.75, Math.max(1.0, dur / safeMax));
+      const maxTempo = noTrim ? 1.25 : 1.6;
+      const tempo = Math.min(maxTempo, Math.max(1.0, dur / safeMax));
       if (tempo > 1.02) {
         const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
         tempFiles.push(fitted);
