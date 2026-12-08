@@ -1087,7 +1087,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
   const mix = ['[base]'];
   placed.forEach((p, idx) => {
     const label = `c${idx}`;
-    filter.push(`[${idx + 1}:a]aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono,adelay=${p.startMs}|${p.startMs}[${label}]`);
+    filter.push(`[${idx + 1}:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=24000:channel_layouts=mono,adelay=${p.startMs}:all=1[${label}]`);
     mix.push(`[${label}]`);
   });
   filter.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:normalize=0,volume=1.5[outa]`);
