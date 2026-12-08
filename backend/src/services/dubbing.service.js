@@ -1018,10 +1018,61 @@ const synthesizeGoogleSsmlToFile = async (ssml, voiceName, outFile, { speakingRa
   return outFile;
 };
 
+const repairDubSegmentsFromReference = (segments = [], referenceSegments = []) => {
+  const ref = Array.isArray(referenceSegments) ? referenceSegments : [];
+  const findRef = (seg) => {
+    const start = Number(seg?.start) || 0;
+    const end = Number(seg?.end) || start;
+    const mid = start + ((end - start) / 2);
+    return ref.find((r) => mid >= (Number(r.start) || 0) - 0.2 && mid <= (Number(r.end) || 0) + 0.2)
+      || ref.find((r) => Math.abs((Number(r.start) || 0) - start) < 1.0)
+      || null;
+  };
+  return (Array.isArray(segments) ? segments : []).map((seg) => {
+    let text = String(seg?.text || '').trim();
+    let spokenText = String(seg?.spokenText || seg?.text || '').trim();
+    const refSeg = findRef(seg);
+    const refText = String(refSeg?.text || refSeg?.spokenText || '').trim();
+    if (refText) {
+      const has = (t, rx) => rx.test(String(t || ''));
+      if (has(refText, /\bWEP\b/i)) {
+        text = text.replace(/\bW\s*\.$/, 'WEP.').replace(/\bW\s*$/,'WEP').replace(/\bويب\b/g, 'WEP');
+        spokenText = spokenText.replace(/\bW\s*\.$/, 'ويب.').replace(/\bW\s*$/,'ويب').replace(/\bWEP\b/gi, 'ويب');
+      }
+      if (has(refText, /\bWPA2\b/i) && !has(text, /\bWPA2\b/i)) {
+        text = text.replace(/WPA\s*أو\s*WPA(?!\d)/g, 'WPA أو WPA2').replace(/\bWPA\b(?!\s*أو\s*WPA2)(?!2)/, 'WPA2');
+        spokenText = spokenText.replace(/WPA\s*أو\s*WPA(?!\d)/gi, 'دبليو بي إيه أو دبليو بي إيه 2').replace(/دبليو بي إيه\s*أو\s*دبليو بي إيه(?!\s*2)/g, 'دبليو بي إيه أو دبليو بي إيه 2');
+      }
+      if (has(refText, /\bWPA3\b/i) && !has(text, /\bWPA3\b/i)) {
+        text = text.replace(/\bWPA\b/g, 'WPA3');
+        spokenText = spokenText.replace(/دبليو بي إيه/g, 'دبليو بي إيه 3');
+      }
+      if (has(refText, /\bMAC\b/i) && !has(text, /\bMAC\b/i) && /عنوان\s+ماك|عنوان\s+MAC/i.test(text + ' ' + spokenText)) {
+        text = text.replace(/عنوان\s+ماك/gi, 'عنوان MAC');
+      }
+      // restore common acronyms if English clearly has them but Arabic lost them
+      for (const token of ['MAC','DNS','IP','SSH','HTTP','HTTPS','URL','VPN']) {
+        const rx = new RegExp(`\\b${token}\\b`, 'i');
+        if (rx.test(refText) && !rx.test(text)) {
+          // don't inject blindly into unrelated sentence; only if Arabic has a known placeholder or generic word
+        }
+      }
+      // punctuation: if English ends a sentence and Arabic doesn't, add period/question mark
+      const endPunc = (refText.match(/[.!?؟]$/) || [])[0];
+      if (endPunc && !/[.!?؟…]$/.test(text)) {
+        const arPunc = endPunc === '?' ? '؟' : '.';
+        text += arPunc;
+        spokenText += arPunc;
+      }
+    }
+    return { ...seg, text, spokenText };
+  });
+};
+
 export const generateDubbedMp3Track = async ({ video, language, voice = null, noTrim = true, onProgress = null }) => {
   const fileId = String(video?._id || 'dub');
   const videoDuration = Math.max(0, Number(video?.durationSeconds) || 0);
-  const segments = normalizeSegmentTiming(
+  let segments = normalizeSegmentTiming(
     (await getTranslationSegments(video, language, async (ratio) => {
       if (onProgress) await onProgress(Math.min(35, 10 + Math.round(ratio * 25)));
     })).map((s) => ({
@@ -1032,6 +1083,12 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     })),
     videoDuration,
   ).filter((s) => s.text || s.spokenText);
+
+  // Auto-repair technical terms/punctuation using original English reference when available.
+  const referenceSegments = Array.isArray(video?.transcriptSegments) ? video.transcriptSegments : [];
+  if (referenceSegments.length) {
+    segments = normalizeSegmentTiming(repairDubSegmentsFromReference(segments, referenceSegments), videoDuration);
+  }
 
   if (!segments.length) {
     const err = new Error('No timed transcript segments available for dubbing');
@@ -1209,6 +1266,32 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
       cloudinaryOptions: { resource_type: 'video', folder: `${env.cloudinaryFolder}/dubs`, use_filename: true, unique_filename: true, overwrite: false },
     });
     if (onProgress) await onProgress(100);
+    // Save cleaned/final SRT used for dubbing (after auto-repair/grouping source alignment).
+    let finalSrtUrl = null;
+    try {
+      const fmtTs = (sec = 0) => {
+        const ms = Math.max(0, Math.round(Number(sec) * 1000));
+        const h = String(Math.floor(ms / 3600000)).padStart(2, '0');
+        const m = String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0');
+        const s2 = String(Math.floor((ms % 60000) / 1000)).padStart(2, '0');
+        const ms3 = String(ms % 1000).padStart(3, '0');
+        return `${h}:${m}:${s2},${ms3}`;
+      };
+      const srt = segments.map((seg, idx) => `${idx + 1}\n${fmtTs(seg.start)} --> ${fmtTs(seg.end)}\n${String(seg.text || seg.spokenText || '').trim()}\n`).join('\n');
+      const srtPath = path.join(TEMP_DIR, `dub-final-${fileId}-${language}-${Date.now()}.srt`);
+      fs.writeFileSync(srtPath, srt, 'utf8');
+      tempFiles.push(srtPath);
+      const srtStored = await storeFile({
+        filePath: srtPath,
+        subdir: 'subtitles',
+        originalName: path.basename(srtPath),
+        mimeType: 'application/x-subrip',
+        preferLocal: env.storageProvider === 'local' || isLocalStorage(video),
+        cloudinaryOptions: { resource_type: 'raw', folder: `${env.cloudinaryFolder}/subtitles`, use_filename: true, unique_filename: true, overwrite: false },
+      });
+      finalSrtUrl = srtStored.url;
+    } catch {}
+
     const coveragePercent = expectedWords > 0 ? Math.round((Math.min(sentWords, expectedWords) / expectedWords) * 100) : 100;
     const qaReport = {
       expectedCues: segments.length,
@@ -1225,7 +1308,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
         ? 'لم يتم قص أي كلمات. إذا كان الكيو قصيرًا قد يمتد الصوت قليلًا فوق الكيو التالي لتجنب فقدان الكلمات.'
         : 'مقارنة تغطية نص الترجمة المرفوع مع النص الذي تم إرساله فعليًا لتوليد الصوت. ليست تفريغًا صوتيًا (ASR).',
     };
-    return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(detectedDurationMs/1000), qaReport };
+    return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(detectedDurationMs/1000), qaReport, finalSrtUrl };
   } finally {
     cleanup(tempFiles);
   }

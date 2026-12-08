@@ -62,6 +62,7 @@ type DubAudioTrack = {
   provider?: string;
   durationSeconds?: number;
   storageProvider?: string;
+  finalSrtUrl?: string | null;
   qaReport?: {
     expectedCues?: number;
     generatedCues?: number;
@@ -1641,7 +1642,10 @@ export default function VideoDetailClient({
                                   </div>
                                 ) : null}
                               </div>
-                              <a href={track.url} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل / تشغيل MP3</a>
+                              <div className="flex items-center gap-3">
+                                <a href={track.url} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل / تشغيل MP3</a>
+                                {track.finalSrtUrl ? <a href={track.finalSrtUrl} target="_blank" rel="noreferrer" className="text-xs underline">SRT النهائي</a> : null}
+                              </div>
                             </div>
                           ))}
                         </div>

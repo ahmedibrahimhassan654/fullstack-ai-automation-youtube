@@ -108,6 +108,7 @@ const dubAudioTrackSchema = new mongoose.Schema(
     voiceName: { type: String, default: null },
     provider: { type: String, default: null },
     qaReport: { type: mongoose.Schema.Types.Mixed, default: null },
+    finalSrtUrl: { type: String, default: null },
     createdAt: { type: Date, default: Date.now },
   },
   { _id: false }
