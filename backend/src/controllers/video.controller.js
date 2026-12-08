@@ -3187,6 +3187,8 @@ export const importTranscriptTranslation = asyncHandler(async (req, res) => {
     language,
     text: translationSegments.map((s) => s.text).join(" ").trim(),
     segments: translationSegments,
+    source: "uploaded",
+    qualityStatus: "passed",
   };
   if (trIdx >= 0) video.translations[trIdx] = { ...(video.translations[trIdx].toObject?.() || video.translations[trIdx]), ...payload };
   else video.translations.push(payload);
@@ -3248,12 +3250,24 @@ export const importTranscriptReference = asyncHandler(async (req, res) => {
   video.transcriptLanguage = transcriptLanguage;
   video.originalLanguage = video.originalLanguage || transcriptLanguage;
   const ext = String(file.originalname || "").split(".").pop()?.toLowerCase() || parsed?.format || null;
+  let savedRef = null;
+  try {
+    savedRef = await storeBuffer({
+      buffer: file.buffer,
+      subdir: "subtitles",
+      originalName: file.originalname || `reference-${transcriptLanguage}.${ext || "srt"}`,
+      mimeType: file.mimetype || "application/x-subrip",
+    });
+  } catch {}
   video.transcriptReferenceFile = {
     name: String(file.originalname || "subtitles"),
     format: ext,
     segmentCount: segments.length,
     uploadedAt: new Date(),
     language: transcriptLanguage,
+    url: savedRef?.url || video.transcriptReferenceFile?.url || null,
+    storagePath: savedRef?.storagePath || video.transcriptReferenceFile?.storagePath || null,
+    storageProvider: savedRef?.provider || video.transcriptReferenceFile?.storageProvider || null,
   };
   // This file is the timed dubbing reference; clear cached translations so target-language dubs
   // are regenerated from these exact segments/timings.

@@ -338,11 +338,23 @@ export const getCourseCompilation = async ({
   }).lean();
 };
 
+const assertNotCancelled = async (comp) => {
+  const fresh = await CourseCompilation.findById(comp._id)
+    .select("cancelRequestedAt status")
+    .lean();
+  if (fresh?.cancelRequestedAt || fresh?.status === "cancelled") {
+    const err = new Error("Compilation cancelled");
+    err.code = "COMPILATION_CANCELLED";
+    throw err;
+  }
+};
+
 export const runCourseCompilation = async ({ compilationId }) => {
   const comp = await CourseCompilation.findById(compilationId);
   if (!comp) return;
   const tempFiles = [];
   try {
+    await assertNotCancelled(comp);
     comp.status = "merging";
     comp.progress = 5;
     comp.error = null;
@@ -368,6 +380,7 @@ export const runCourseCompilation = async ({ compilationId }) => {
     comp.progress = 15;
     await comp.save();
 
+    await assertNotCancelled(comp);
     // 1) Merge source videos
     const mergedSourceFile = path.join(
       TEMP_DIR,
@@ -391,6 +404,7 @@ export const runCourseCompilation = async ({ compilationId }) => {
     comp.progress = 40;
     await comp.save();
 
+    await assertNotCancelled(comp);
     // 2) Dub merged video as one output
     comp.status = "dubbing";
     comp.progress = 45;

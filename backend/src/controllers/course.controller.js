@@ -870,6 +870,21 @@ export const getCompilation = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: { compilation, publishDefaults: defaults } });
 });
 
+export const cancelCompilation = asyncHandler(async (req, res) => {
+  const compilation = await CourseCompilation.findOne({ _id: req.params.compilationId, course: req.params.id, owner: req.user._id });
+  if (!compilation) { const err = new Error('Compilation not found'); err.statusCode = 404; throw err; }
+  if (!['merging', 'dubbing'].includes(compilation.status)) {
+    const err = new Error('Compilation is not running');
+    err.statusCode = 400;
+    throw err;
+  }
+  compilation.cancelRequestedAt = new Date();
+  compilation.status = 'cancelled';
+  compilation.error = null;
+  await compilation.save();
+  res.status(200).json({ success: true, message: 'Compilation cancelled', data: { compilation } });
+});
+
 export const deleteCompilation = asyncHandler(async (req, res) => {
   const compilation = await CourseCompilation.findOne({ _id: req.params.compilationId, course: req.params.id, owner: req.user._id });
   if (!compilation) { const err = new Error('Compilation not found'); err.statusCode = 404; throw err; }
@@ -893,6 +908,7 @@ export const rerunCompilation = asyncHandler(async (req, res) => {
   compilation.status = 'merging';
   compilation.progress = 2;
   compilation.error = null;
+  compilation.cancelRequestedAt = null;
   compilation.startedAt = new Date();
   compilation.completedAt = null;
   compilation.outputUrl = null;

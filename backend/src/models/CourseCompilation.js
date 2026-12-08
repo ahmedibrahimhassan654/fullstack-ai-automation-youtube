@@ -53,11 +53,12 @@ const courseCompilationSchema = new mongoose.Schema(
     durationSeconds: { type: Number, default: 0 },
     status: {
       type: String,
-      enum: ['idle', 'merging', 'dubbing', 'completed', 'failed'],
+      enum: ['idle', 'merging', 'dubbing', 'completed', 'failed', 'cancelled'],
       default: 'idle',
     },
     progress: { type: Number, default: 0 },
     error: { type: String, default: null },
+    cancelRequestedAt: { type: Date, default: null },
     startedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
     youtubeVideoId: { type: String, default: null },

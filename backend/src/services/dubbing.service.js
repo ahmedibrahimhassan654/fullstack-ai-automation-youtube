@@ -71,6 +71,10 @@ const toSrt = (segments) =>
 // lines near the bottom without covering the screen.
 const SUBTITLE_STYLE =
   "FontName=Arial,FontSize=20,Bold=1,PrimaryColour=&H0000FFFF,OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=20,MarginL=60,MarginR=60,Alignment=2,WrapStyle=2";
+// When burning subtitles below the video, add black bottom padding (20% of final canvas)
+// and place subtitles inside that area so they never cover the video.
+const SUBTITLE_STYLE_BELOW =
+  "FontName=Arial,FontSize=22,Bold=1,PrimaryColour=&H0000FFFF,OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=45,MarginL=60,MarginR=60,Alignment=2,WrapStyle=2";
 
 // Arabic diacritics (tashkeel) overlap badly in burned-in subtitles and add
 // nothing for reading, so they are removed from the subtitle text only. The
@@ -290,13 +294,19 @@ const normalizeToWav = async (inputPath, outputPath) => {
   ]);
 };
 
+const stripNonSpeechTags = (text = '') =>
+  String(text || '')
+    .replace(/[(music|applause|laughter|cheering|crowd|silence|noise|inaudible| applause | music )]/gi, ' ')
+    .replace(/s+/g, ' ')
+    .trim();
+
 export const getTranslationSegments = async (video, language, onProgress = null) => {
   const originalLanguage = video.originalLanguage || video.transcriptLanguage || 'en';
   const toSegment = (s) => ({
     start: Number(s.start) || 0,
     end: Number(s.end) || 0,
-    text: String(s.text || '').trim(),
-    spokenText: String(s.spokenText || s.text || '').trim(),
+    text: stripNonSpeechTags(s.text || ''),
+    spokenText: stripNonSpeechTags(s.spokenText || s.text || ''),
   });
 
   if (String(language).toLowerCase() === String(originalLanguage).toLowerCase()) {
@@ -315,6 +325,12 @@ export const getTranslationSegments = async (video, language, onProgress = null)
       sourceSegments: video.transcriptSegments || [],
       targetLanguage: language,
     }).map(toSegment);
+
+    // If the user manually uploaded this translation SRT, trust it as-is.
+    // Re-translating would discard the user's reviewed wording.
+    if (existing?.source === 'uploaded') {
+      return segments;
+    }
 
     // A stored translation can be stale, or it can have been saved while the
     // AI provider was rate limited and still contain the source language.
@@ -564,11 +580,12 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
   // One voice for the whole dub. Mixing providers per sentence produced an
   // incoherent narration that did not match the video. The provider is chosen
   // once, from the voice the user picked, and used for every sentence.
+  const looksLikeElevenLabsVoice = !looksLikeEdgeVoice && !looksLikeGoogleVoice && Boolean(String(selectedVoice || '').trim());
   const providerForDub = looksLikeEdgeVoice
     ? 'edge'
     : looksLikeGoogleVoice
       ? 'google'
-      : env.elevenLabsApiKey && env.elevenLabsDefaultVoiceId
+      : looksLikeElevenLabsVoice && env.elevenLabsApiKey
         ? 'elevenlabs'
         : env.googleTtsApiKey && env.googleTtsVoice
           ? 'google'
@@ -578,9 +595,21 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
       ? (looksLikeEdgeVoice ? selectedVoice : (VOICES[language] || VOICES.en))
       : providerForDub === 'google'
         ? (looksLikeGoogleVoice ? selectedVoice : env.googleTtsVoice)
-        : env.elevenLabsDefaultVoiceId;
+        : (String(elevenLabsVoiceId || selectedVoice || env.elevenLabsDefaultVoiceId || '').trim());
 
-  const blocks = mergeCuesIntoSentences(segments, videoDuration);
+  const isUploadedTranslation = (video?.translations || []).some(
+    (t) => String(t?.language || '').toLowerCase() === String(language || '').toLowerCase() && t?.source === 'uploaded'
+  );
+  // For manually uploaded SRT translations, keep cue timings as authored to avoid timing drift/repetition.
+  const blocks = isUploadedTranslation
+    ? segments.map((s, idx) => ({
+        start: Number(s.start) || 0,
+        end: Math.max(Number(s.end) || 0, (Number(s.start) || 0) + 0.1),
+        nextStart: Number(segments[idx + 1]?.start) || Math.max(Number(s.end) || 0, (Number(s.start) || 0) + 0.1),
+        text: String(s.text || '').trim(),
+        spokenText: String(s.spokenText || s.text || '').trim(),
+      })).filter((b) => b.text || b.spokenText)
+    : mergeCuesIntoSentences(segments, videoDuration);
 
   const tempFiles = [];
   const clips = [];
@@ -633,14 +662,15 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
       }
       } // end if (looksLikeEdgeVoice)
 
-      // Second opinion: ElevenLabs, when configured, so the two voices can be
-      // compared and the better fit kept (target >= 95% intelligibility).
-      if (providerForDub === 'elevenlabs' && env.elevenLabsApiKey && env.elevenLabsDefaultVoiceId) {
+      // ElevenLabs: use the selected ElevenLabs voice.
+      if (providerForDub === 'elevenlabs' && env.elevenLabsApiKey) {
         try {
+          const elevenVoiceToTry = String(elevenLabsVoiceId || selectedVoice || env.elevenLabsDefaultVoiceId || "").trim();
+          if (!elevenVoiceToTry) throw new Error("ElevenLabs voice ID is missing");
           const tts = await synthesizeSpeech(
             text,
-            env.elevenLabsDefaultVoiceId,
-            { provider: 'elevenlabs', voiceId: env.elevenLabsDefaultVoiceId },
+            elevenVoiceToTry,
+            { provider: 'elevenlabs', voiceId: elevenVoiceToTry },
           );
           if (tts?.buffer?.length) {
             const f = path.join(
@@ -851,7 +881,9 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
   const videoArgs = subtitleFile
     ? [
         '-vf',
-        `subtitles=${path.basename(subtitleFile)}:force_style='${SUBTITLE_STYLE}'`,
+        // Keep original video in top 80% and add 20% black bottom area for burned subtitles.
+        // Example: 1000px final => 800px video + 200px subtitle area.
+        `scale=trunc(iw/2)*2:trunc(ih/2)*2,pad=iw:trunc(ih*1.25/2)*2:0:0:black,subtitles=${path.basename(subtitleFile)}:force_style='${SUBTITLE_STYLE_BELOW}'`,
         '-c:v',
         'libx264',
         '-preset',

@@ -204,7 +204,8 @@ export default function CourseDetailClient({
   const [stagingOverall, setStagingOverall] = useState("");
 
   type CompilationItem = {
-    videoId: string;
+    videoId?: string;
+    video?: string;
     order: number;
     title: string;
     durationSeconds?: number;
@@ -498,6 +499,13 @@ export default function CourseDetailClient({
       toast.error(res.message || "فشل نشر الفيديو المجمع.");
     }
     setPublishingComp(false);
+  };
+
+  const cancelCompilationNow = async (comp: Compilation) => {
+    if (!confirm("????? ?????/??????? ???? ??????? ???????")) return;
+    const res = await api.post(`/api/courses/${id}/compilations/${comp._id}/cancel`, {});
+    if (res.success) { toast.success("?? ????? ?????/???????."); await loadCompilations(); }
+    else toast.error(res.message || "??? ????? ???????.");
   };
 
   const rerunCompilationNow = async (comp: Compilation) => {
@@ -1516,6 +1524,32 @@ export default function CourseDetailClient({
                               {comp.error}
                             </p>
                           ) : null}
+                          {Array.isArray(comp.items) && comp.items.length > 0 && (
+                            <details className="rounded-md border bg-muted/20 p-2 text-xs">
+                              <summary className="cursor-pointer select-none font-medium">
+                                عرض الدروس المدمجة ({comp.items.length})
+                              </summary>
+                              <ol className="mt-2 list-decimal space-y-1 pr-5 text-muted-foreground">
+                                {[...comp.items]
+                                  .sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
+                                  .map((it, idx) => {
+                                    const vid = String(it.videoId || it.video || "");
+                                    return (
+                                      <li key={`${comp._id}-${vid}-${idx}`}>
+                                        {vid ? (
+                                          <Link href={`/videos/${vid}`} className="underline underline-offset-2 hover:text-foreground">
+                                            {it.title || vid}
+                                          </Link>
+                                        ) : (
+                                          <span>{it.title || "درس"}</span>
+                                        )}
+                                        {it.durationSeconds ? ` (${Math.round(Number(it.durationSeconds) / 60)} دقيقة)` : ""}
+                                      </li>
+                                    );
+                                  })}
+                              </ol>
+                            </details>
+                          )}
                           {Array.isArray(comp.chapters) &&
                             comp.chapters.length > 0 && (
                               <div className="text-xs text-muted-foreground">
@@ -1561,14 +1595,16 @@ export default function CourseDetailClient({
                             ) : (
                               <Button size="sm" disabled>فتح صفحة النشر</Button>
                             )}
+                            {(comp.status === "merging" || comp.status === "dubbing") ? (
+                              <Button type="button" size="sm" variant="destructive" onClick={() => void cancelCompilationNow(comp)}>
+                                إيقاف الدمج/الدبلجة
+                              </Button>
+                            ) : null}
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={
-                                comp.status === "merging" ||
-                                comp.status === "dubbing"
-                              }
+                              disabled={comp.status === "merging" || comp.status === "dubbing"}
                               onClick={() => void rerunCompilationNow(comp)}
                             >
                               إعادة الدمج/الدبلجة
@@ -1577,10 +1613,7 @@ export default function CourseDetailClient({
                               type="button"
                               size="sm"
                               variant="destructive"
-                              disabled={
-                                comp.status === "merging" ||
-                                comp.status === "dubbing"
-                              }
+                              disabled={comp.status === "merging" || comp.status === "dubbing"}
                               onClick={() => void deleteCompilationNow(comp)}
                             >
                               حذف
@@ -1590,7 +1623,6 @@ export default function CourseDetailClient({
                       ))}
                     </div>
                   )}
-
                   {mergeOpen && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
                       <div className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-lg bg-background p-4 space-y-4">

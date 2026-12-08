@@ -93,6 +93,7 @@ type TranscriptReferenceFile = {
   segmentCount?: number;
   uploadedAt?: string | null;
   language?: string | null;
+  url?: string | null;
 };
 
 type VideoDetail = {
@@ -254,6 +255,8 @@ export default function VideoDetailClient({
   const [selectedLanguage, setSelectedLanguage] = useState("");
   const [dubLanguage, setDubLanguage] = useState("");
   const [generatingDub, setGeneratingDub] = useState(false);
+  const [uploadingDubSrt, setUploadingDubSrt] = useState(false);
+  const [dubSrtFile, setDubSrtFile] = useState<File | null>(null);
   const [importingReference, setImportingReference] = useState(false);
   const [referenceSubtitleFile, setReferenceSubtitleFile] =
     useState<File | null>(null);
@@ -439,9 +442,16 @@ export default function VideoDetailClient({
       ] ||
       []) as VoiceOption[];
     const googleNames = googleOpts.map((v) => v.name);
-    const allOpts = [...googleNames, ...edgeOpts];
+    const elevenIds = elevenVoices.map((v) => v.voice_id);
+    const allOpts = [...googleNames, ...edgeOpts, ...elevenIds];
+    const preferredEleven =
+      elevenVoices.find((v) => /adam/i.test(v.name))?.voice_id ||
+      elevenVoices.find((v) => /antoni|josh|arnold|sam/i.test(v.name))?.voice_id ||
+      elevenVoices[0]?.voice_id ||
+      "";
     const preferredDefault =
-      langBase === "ar"
+      preferredEleven ||
+      (langBase === "ar"
         ? googleNames.find((v) => v === "ar-XA-Standard-B") ||
           edgeOpts[0] ||
           googleNames[0] ||
@@ -452,15 +462,17 @@ export default function VideoDetailClient({
             edgeOpts[0] ||
             googleNames[0] ||
             ""
-          : edgeOpts[0] || googleNames[0] || "";
+          : edgeOpts[0] || googleNames[0] || "");
     const belongsToLang = dubEdgeVoice.toLowerCase().startsWith(langBase);
+    const isEleven = elevenIds.includes(dubEdgeVoice);
     const isAvailable = !dubEdgeVoice || allOpts.includes(dubEdgeVoice);
-    if (preferredDefault && (!dubEdgeVoice || !belongsToLang || !isAvailable))
+    if (preferredDefault && (!dubEdgeVoice || (!isEleven && !belongsToLang) || !isAvailable))
       setDubEdgeVoice(preferredDefault);
   }, [
     dubLanguage,
     edgeVoiceOptionsByLang,
     googleVoiceOptionsByLang,
+    elevenVoices,
     dubEdgeVoice,
     video?.transcriptLanguage,
     video?.originalLanguage,
@@ -482,9 +494,16 @@ export default function VideoDetailClient({
       ] ||
       []) as VoiceOption[];
     const googleNames = googleOpts.map((v) => v.name);
-    const allOpts = [...googleNames, ...edgeOpts];
+    const elevenIds = elevenVoices.map((v) => v.voice_id);
+    const allOpts = [...googleNames, ...edgeOpts, ...elevenIds];
+    const preferredEleven =
+      elevenVoices.find((v) => /adam/i.test(v.name))?.voice_id ||
+      elevenVoices.find((v) => /antoni|josh|arnold|sam/i.test(v.name))?.voice_id ||
+      elevenVoices[0]?.voice_id ||
+      "";
     const preferredDefault =
-      langBase === "ar"
+      preferredEleven ||
+      (langBase === "ar"
         ? googleNames.find((v) => v === "ar-XA-Standard-B") ||
           edgeOpts[0] ||
           googleNames[0] ||
@@ -495,18 +514,20 @@ export default function VideoDetailClient({
             edgeOpts[0] ||
             googleNames[0] ||
             ""
-          : edgeOpts[0] || googleNames[0] || "";
+          : edgeOpts[0] || googleNames[0] || "");
     const belongsToLang = lessonEdgeVoice.toLowerCase().startsWith(langBase);
+    const isEleven = elevenIds.includes(lessonEdgeVoice);
     const isAvailable = !lessonEdgeVoice || allOpts.includes(lessonEdgeVoice);
     if (
       preferredDefault &&
-      (!lessonEdgeVoice || !belongsToLang || !isAvailable)
+      (!lessonEdgeVoice || (!isEleven && !belongsToLang) || !isAvailable)
     )
       setLessonEdgeVoice(preferredDefault);
   }, [
     lessonLanguage,
     edgeVoiceOptionsByLang,
     googleVoiceOptionsByLang,
+    elevenVoices,
     lessonEdgeVoice,
     video?.transcriptLanguage,
     video?.originalLanguage,
@@ -526,13 +547,17 @@ export default function VideoDetailClient({
     }
     setPreviewingVoiceKey(key);
     try {
+      const isElevenPreview = elevenVoices.some((v) => v.voice_id === voice);
+      const isEdgePreview = /^[a-z]{2,3}-[A-Z]{2,4}-.*Neural$/.test(voice);
+      const isGooglePreview = !isElevenPreview && !isEdgePreview && /^[a-z]{2,3}-[A-Z]{2}-.+/.test(voice);
+      const provider = isElevenPreview ? "elevenlabs" : isEdgePreview ? "edge" : isGooglePreview ? "google" : "elevenlabs";
       const res = await fetch(`${API_BASE}/api/videos/tts/preview`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${api.getToken() || ""}`,
         },
-        body: JSON.stringify({ voice, language }),
+        body: JSON.stringify({ voice, language, provider }),
       });
       if (!res.ok) {
         let msg = "Failed to preview voice";
@@ -1399,6 +1424,63 @@ export default function VideoDetailClient({
                           : "معاينة الصوت"}
                       </Button>
                     </div>
+                    <div className="w-full space-y-2 rounded-md border p-3">
+                      <p className="text-sm font-medium">استخدام ملف ترجمة جاهز للدبلجة (SRT/VTT)</p>
+                      <p className="text-xs text-muted-foreground">
+                        ارفع ملف SRT/VTT مترجم للغة الدبلجة المحددة. سيتم تحويل هذا النص إلى فويس أوفر بدون ترجمة AI.
+                      </p>
+                      {(() => {
+                        const subs = Array.isArray((video as any).subtitles) ? (video as any).subtitles : [];
+                        const match = subs.find((s: any) => String(s?.language || "") === String(dubLanguage || ""));
+                        const tr = Array.isArray((video as any).translations) ? (video as any).translations.find((t: any) => String(t?.language || "") === String(dubLanguage || "")) : null;
+                        if (!match && !tr) return <p className="text-xs text-muted-foreground">لا يوجد ملف ترجمة مرفوع للغة {dubLanguage}.</p>;
+                        return (
+                          <div className="rounded-md bg-muted/40 p-2 text-xs space-y-1">
+                            <p><span className="font-medium">الملف المرفوع للغة {dubLanguage}:</span> {match?.url ? (match.path?.split('/').pop() || match.url?.split('/').pop() || 'subtitle file') : 'موجود (بدون رابط تنزيل)'}</p>
+                            {tr?.source ? <p>المصدر: {tr.source === 'uploaded' ? 'مرفوع يدويًا' : tr.source}</p> : null}
+                            {match?.url ? (
+                              <a href={match.url} target="_blank" rel="noreferrer" className="underline font-medium" download>
+                                تنزيل ملف الترجمة المرفوع
+                              </a>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          type="file"
+                          accept=".srt,.vtt,text/plain,application/x-subrip,text/vtt"
+                          onChange={(e) => setDubSrtFile(e.target.files?.[0] || null)}
+                          className="max-w-xs"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={!dubSrtFile || uploadingDubSrt}
+                          onClick={async () => {
+                            if (!dubSrtFile || !video) return;
+                            setUploadingDubSrt(true);
+                            const form = new FormData();
+                            form.append("file", dubSrtFile);
+                            form.append("language", dubLanguage);
+                            const res = await api.upload<{ video: VideoDetail }>(
+                              `/api/videos/${video._id}/transcript/import-translation`,
+                              form
+                            );
+                            if (res.success) {
+                              toast.success(res.message || "تم رفع ملف الترجمة للدبلجة.");
+                              if (res.data?.video) setVideo(res.data.video);
+                              setDubSrtFile(null);
+                            } else {
+                              toast.error(res.message || "فشل رفع ملف الترجمة.");
+                            }
+                            setUploadingDubSrt(false);
+                          }}
+                        >
+                          {uploadingDubSrt ? "جارٍ الرفع..." : "رفع ملف الترجمة للدبلجة"}
+                        </Button>
+                      </div>
+                    </div>
                     <Button
                       onClick={async () => {
                         setGeneratingDub(true);
@@ -1486,6 +1568,20 @@ export default function VideoDetailClient({
                           {video.transcriptReferenceFile.uploadedAt
                             ? ` — ${new Date(video.transcriptReferenceFile.uploadedAt).toLocaleString()}`
                             : ""}
+                          {video.transcriptReferenceFile.url ? (
+                            <>
+                              {" "}
+                              <a
+                                href={video.transcriptReferenceFile.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="font-medium underline"
+                                download
+                              >
+                                تنزيل الملف
+                              </a>
+                            </>
+                          ) : null}
                           <span className="text-muted-foreground">
                             {" "}
                             (ملف مرفوع يدويًا، وليس ترجمة منشأة بالذكاء
@@ -1497,6 +1593,18 @@ export default function VideoDetailClient({
                           لا يوجد ملف مرجعي مرفوع لهذا الفيديو.
                         </span>
                       )}
+                      {Array.isArray((video as any).subtitles) && (video as any).subtitles.filter((x:any)=>x?.url).length > 0 ? (
+                        <div className="mt-2 space-y-1">
+                          <p className="font-medium">ملفات ترجمة/سبتايتل مرفوعة:</p>
+                          {(video as any).subtitles.filter((x:any)=>x?.url).map((s:any, i:number) => (
+                            <div key={`${s.language||'sub'}-${i}`}>
+                              <a href={s.url} target="_blank" rel="noreferrer" className="underline" download>
+                                تنزيل {s.language ? `(undefined)` : ''} {s.path?.split('/').pop() || s.url?.split('/').pop() || 'subtitle'}
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Input
@@ -1628,8 +1736,19 @@ export default function VideoDetailClient({
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <div>
                                         <p className="text-sm font-medium">
-                                          {dub.voice || "Voice not recorded"}
+                                          الصوت المستخدم في الدبلجة: {(() => {
+                                            const v = String(dub.voice || "").trim();
+                                            if (!v) return "غير مسجل";
+                                            const eleven = elevenVoices.find((x) => x.voice_id === v);
+                                            if (eleven) return `${eleven.name} (ElevenLabs)`;
+                                            if (/^[a-z]{2,3}-[A-Z]{2,4}-.*Neural$/.test(v)) return `${v} (Edge TTS)`;
+                                            if (/^[a-z]{2,3}-[A-Z]{2}-.+/.test(v)) return `${v} (Google TTS)`;
+                                            return v;
+                                          })()}
                                         </p>
+                                        {String(dub.voice || "").trim() && !/^[a-z]{2,3}-[A-Z]{2,4}-.*Neural$/.test(String(dub.voice || "")) && !/^[a-z]{2,3}-[A-Z]{2}-.+/.test(String(dub.voice || "")) && !elevenVoices.find((x) => x.voice_id === String(dub.voice || "").trim()) ? (
+                                          <p className="text-xs text-muted-foreground">Voice ID: {dub.voice}</p>
+                                        ) : null}
                                         <p className="text-xs text-muted-foreground">
                                           {langLabel} ({langCode})
                                           {dub.durationSeconds
@@ -1644,9 +1763,12 @@ export default function VideoDetailClient({
                                         </p>
                                         {(() => {
                                           const ytDub = findYouTubeDub(dub);
+                                          const isThisDubPublished =
+                                            Boolean((dub as any).youtubeVideoId) ||
+                                            Boolean((dub as any).published) ||
+                                            Boolean(ytDub?.published && ytDub?.youtubeUrl && (ytDub as any)?.storagePath && (ytDub as any)?.storagePath === (dub as any)?.storagePath);
                                           if (!ytDub) return null;
-                                          return ytDub.published &&
-                                            ytDub.youtubeUrl ? (
+                                          return ytDub.published && ytDub.youtubeUrl && isThisDubPublished ? (
                                             <a
                                               href={ytDub.youtubeUrl}
                                               target="_blank"
@@ -1654,12 +1776,11 @@ export default function VideoDetailClient({
                                               className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 underline dark:text-emerald-400"
                                             >
                                               <ExternalLink className="size-3" />
-                                              Published on YouTube (newest
-                                              version)
+                                              Published on YouTube (newest version)
                                             </a>
                                           ) : (
                                             <p className="mt-1 text-xs text-muted-foreground">
-                                              Not the version on YouTube
+                                              هذه الدبلجة المحلية ليست النسخة المنشورة على YouTube
                                             </p>
                                           );
                                         })()}

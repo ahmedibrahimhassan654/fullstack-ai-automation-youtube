@@ -24,6 +24,7 @@ router.post('/:id/compilations', course.createCompilation);
 router.get('/:id/compilations/:compilationId', course.getCompilation);
 router.post('/:id/compilations/:compilationId/improve-seo', course.improveCompilationSeo);
 router.post('/:id/compilations/:compilationId/rerun', course.rerunCompilation);
+router.post('/:id/compilations/:compilationId/cancel', course.cancelCompilation);
 router.post('/:id/compilations/:compilationId/thumbnail', course.uploadCompilationThumbnail);
 router.post('/:id/compilations/:compilationId/publish', course.publishCompilation);
 router.delete('/:id/compilations/:compilationId', course.deleteCompilation);

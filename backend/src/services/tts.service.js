@@ -125,6 +125,26 @@ const PRONUNCIATION_SUBS = [
   { pattern: /\bNode\.js\b/gi, alias: "Node J S" },
   { pattern: /\bCtrl\+Shift\+C\b/g, alias: "Control Shift C" },
   { pattern: /\bCtrl\+Shift\+V\b/g, alias: "Control Shift V" },
+  { pattern: /\bmsfconsole\b/gi, alias: "M S F console" },
+  { pattern: /\bmsfvenom\b/gi, alias: "M S F venom" },
+  { pattern: /\bMetasploit Framework\b/gi, alias: "Meta sploit Framework" },
+  { pattern: /\bMetasploit\b/gi, alias: "Meta sploit" },
+  { pattern: /\bMeterpreter\b/gi, alias: "Meter preter" },
+  { pattern: /\bRHOSTS?\b/g, alias: "R host" },
+  { pattern: /\bRPORT\b/g, alias: "R port" },
+  { pattern: /\bLHOSTS?\b/g, alias: "L host" },
+  { pattern: /\bLPORT\b/g, alias: "L port" },
+  { pattern: /\bSMB\b/g, alias: "S M B" },
+  { pattern: /\bFTP\b/g, alias: "F T P" },
+  { pattern: /\bRPC\b/g, alias: "R P C" },
+  { pattern: /\bNetAPI32\b/gi, alias: "Net A P I 32" },
+  { pattern: /\bNetAPI\b/gi, alias: "Net A P I" },
+  { pattern: /\bMS0?6[- ]?040\b/gi, alias: "M S 06 040" },
+  { pattern: /\bifconfig\b/gi, alias: "I F config" },
+  { pattern: /\bpost[- ]exploitation\b/gi, alias: "post exploitation" },
+  { pattern: /\bnops?\b/gi, alias: "no ops" },
+  { pattern: /\bterminal\b/gi, alias: "terminal" },
+  { pattern: /\bframework\b/gi, alias: "framework" },
 ];
 
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -727,10 +747,20 @@ const synthesizeWithGoogleCloud = async (text, voiceName, options = {}) => {
           /support|invalid/i.test(msg));
       if (unsupportedSsml) {
         console.warn(
-          `[tts] Google voice ${name} does not support SSML features; retrying with plain text:`,
+          `[tts] Google voice ${name} does not support SSML features; retrying with simpler SSML/plain text:`,
           msg,
         );
-        buffer = await requestAudio({ text: plainSpoken || clean });
+        // Some voices reject <lang> but accept <sub>/<say-as>/<break>. Retry without <lang>.
+        const simpleSsml = ssml.replace(/<lang[^>]*>/g, '').replace(/<\/lang>/g, '');
+        try {
+          if (simpleSsml && simpleSsml !== ssml) {
+            buffer = await requestAudio({ ssml: simpleSsml });
+          } else {
+            buffer = await requestAudio({ text: plainSpoken || clean });
+          }
+        } catch {
+          buffer = await requestAudio({ text: plainSpoken || clean });
+        }
       } else {
         throw error;
       }
@@ -1110,11 +1140,6 @@ const decodeToPcm = async (buffer) => {
 };
 
 export const synthesizeSpeech = async (text, voice, options = {}) => {
-  const elevenLabsVoiceId =
-    options.voiceId ||
-    options.elevenLabsVoiceId ||
-    env.elevenLabsDefaultVoiceId;
-
   // When the caller selected a specific Edge speaker we must use exactly that
   // speaker. Otherwise a leftover ElevenLabs/Google voice from .env would be
   // used instead and the dub would not sound like the chosen voice.
@@ -1127,12 +1152,28 @@ export const synthesizeSpeech = async (text, voice, options = {}) => {
     options.forceEdge === true ||
     (provider !== "elevenlabs" && provider !== "google" && looksLikeEdgeVoice);
 
+  const elevenLabsVoiceId =
+    options.voiceId ||
+    options.elevenLabsVoiceId ||
+    (provider === "elevenlabs" ? String(voice || "").trim() : "") ||
+    env.elevenLabsDefaultVoiceId;
+
   // Mixed script narration: English technical names and numbers inside an
   // Arabic sentence are spoken by an English voice.
   if (forceEdge && options.mixedScript === true) {
     return synthesizeSpeechMixedScript(text, voice, options);
   }
 
+  if (provider === "elevenlabs" && !env.elevenLabsApiKey) {
+    const err = new Error("ELEVENLABS_API_KEY is not configured");
+    err.statusCode = 500;
+    throw err;
+  }
+  if (provider === "elevenlabs" && !elevenLabsVoiceId) {
+    const err = new Error("ElevenLabs voice ID is missing");
+    err.statusCode = 400;
+    throw err;
+  }
   if (!forceEdge && elevenLabsVoiceId && env.elevenLabsApiKey) {
     try {
       return await synthesizeWithElevenLabs(
@@ -1142,6 +1183,13 @@ export const synthesizeSpeech = async (text, voice, options = {}) => {
       );
     } catch (error) {
       const message = String(error?.message || "");
+      // If user explicitly selected ElevenLabs, surface the real error instead of silently
+      // falling back to a different provider/voice.
+      if (provider === "elevenlabs" || options.voiceId || options.elevenLabsVoiceId) {
+        const err = new Error(`ElevenLabs TTS failed: ${message}`);
+        err.statusCode = error?.statusCode || 500;
+        throw err;
+      }
       // Do not stop the whole lesson if an optional paid voice is out of credits.
       console.warn(
         "[tts] ElevenLabs failed; trying Google Cloud TTS:",

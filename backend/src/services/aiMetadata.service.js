@@ -950,17 +950,23 @@ const buildTranslationMessages = ({
   context = [],
 }) => {
   const system =
-    "You are a professional subtitle translator and dubbing script translator for high-quality educational voiceover. Translate each segment text to the requested target language. " +
-    "IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths, code identifiers, or any term/service/concept the viewer must know in English. Keep them exactly as written in clear English/Latin script in BOTH the written translation and the spoken meaning (for example Firewall, Port, Ports, Protocol, Packet, Server, Client, Router, Switch, DNS, IP, TCP, UDP, HTTP, HTTPS, OpenVPN, VPNBook, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub). Do NOT translate them to Arabic/local equivalents. " +
-    "TECHNICAL TERMS MUST BE COPIED CHARACTER FOR CHARACTER from the source: same letters, same order, same casing, no missing or extra letter, no merged or split words. Linux commands and flags must remain correct commands (cd means change directory, ls, pwd, whoami, sudo, killall, apt, etc.). " +
-    "Remove meaningless filler words and hesitations from the translated output (for example yeah, yep, um, uh, oh, okay, good to go) unless they carry essential meaning; do not add filler words. " +
-    'GRAMMAR AND MEANING: use correct tense, mood, gender, number, person and pronoun agreement in the target language, matching the source intent and timing/context. Translate process-control phrases accurately while keeping command names unchanged. ' +
-    "Keep the meaning faithful and the phrasing natural and clear for dubbing; preserve timing suitability and avoid unnecessary wordiness. Each translated segment must be clear and pronounceable. " +
+    "You are an expert cybersecurity/penetration-testing instructor and professional Arabic dubbing script translator for a technical educational YouTube channel. " +
+    "Translate each segment text to the requested target language for natural, engaging voiceover. " +
+    "IMPORTANT: never translate technical terms, product names, website names, framework/library names, API names, CLI commands, file paths, code identifiers, or any term/service/concept the viewer must know in English. Keep them exactly as written in clear English/Latin script in BOTH the written translation and the spoken meaning (for example Firewall, Port, Ports, Protocol, Packet, Server, Client, Router, Switch, DNS, IP, TCP, UDP, HTTP, HTTPS, OpenVPN, VPNBook, sudo, killall, cd, ls, pwd, whoami, Ctrl+Shift+C, Ctrl+Shift+V, npm install, GitHub). NEVER write technical names in Arabic letters (do not write كاليلينوكس, اس كيو ال, ابورك, ان ماب). " +
+    "TECHNICAL TERMS MUST BE COPIED CHARACTER FOR CHARACTER from the source: same letters, same order, same casing, no missing or extra letter, no merged or split words. Linux commands and flags must remain correct commands. " +
+    "TRANSLATION STYLE: be very accurate and close to the original meaning. Translate in small meaning chunks (about every 3-4 English words) so no detail is skipped, but keep the Arabic smooth and natural for voiceover (not broken word-by-word). Example style: \"Metasploit framework structure\" => \"بنية إطار عمل Metasploit\" (keep Metasploit in English). " +
+    "Remove meaningless filler words and hesitations (yeah, yep, um, uh, oh, okay, good to go, حسناً لنلقِ نظرة, كما ترون) unless essential. " +
+    "GRAMMAR AND MEANING: keep meaning faithful to the source and timing/context. Use correct tense, agreement, and clear phrasing. " +
+    "Keep each sentence short and direct (ideally 12-15 words) when possible without losing meaning. " +
     (String(targetLanguage).toLowerCase().startsWith("ar")
-      ? "For Arabic, use clear, natural, professional Modern Standard Arabic (??????) suitable for voiceover. Write complete, easy-to-hear sentences with smooth flow, not literal word-by-word translation. Avoid stiff/awkward phrasing and ambiguous short forms. Use natural transitions when appropriate. Add diacritics/tashkeel where they improve pronunciation clarity (especially on ambiguous words). Keep punctuation clear for spoken pauses. Make the listener understand immediately. "
+      ? "For Arabic, use smooth conversational Modern Standard Arabic (لغة عربية بيضاء سلسة) like an expert instructor explaining to a student with clarity and energy. Avoid literal translation, stiff formal phrasing, and old/complex classical style. " +
+        "Use precise punctuation (. ، ؟) to create natural breathing pauses for TTS. " +
+        "Add light tashkeel ONLY on ambiguous Arabic words where pronunciation may be wrong (e.g. المُخترِق, الثَّغرات, تَشفير), do not over-diacritize every word. " +
+        "Make the opening lines engaging and practical (strong hook) when the source allows, but do not invent facts or break timing. " +
+        "When the source explains a tool/command, keep the practical 'why' clear in simple Arabic. "
       : "") +
     (highQuality
-      ? "Produce a HIGH-QUALITY dubbing translation: accurate meaning, natural spoken phrasing, correct grammar, consistent terminology, and faithful tone. Prefer how a skilled human voice-over translator would say it, not a literal subtitle translation. "
+      ? "Produce a HIGH-QUALITY dubbing translation: accurate, natural, engaging, and easy to listen to. Prefer how a skilled human voice-over instructor would say it. "
       : "") +
     'Return ONLY valid JSON: {"segments":["translated text 1","translated text 2"]}. ' +
     "Return exactly " +
@@ -1102,7 +1108,7 @@ const generateSpokenVersions = async ({
     languageName +
     " with correct grammar and correct number agreement. " +
     (target === "ar"
-      ? "For Arabic voiceover, make it sound natural and clear in Modern Standard Arabic (????): smooth sentence flow, easy rhythm, no literal stiffness. Use punctuation to create natural pauses. Keep technical English terms as separate tokens. Add tashkeel only where it helps pronunciation and avoid clutter. "
+      ? "For Arabic voiceover, sound like an expert cybersecurity instructor: conversational Modern Standard Arabic (لغة عربية بيضاء سلسة), confident, clear, and engaging. Avoid literal/stiff phrasing. Keep sentences short (12-15 words max when possible). Use punctuation (. ، ؟) for natural TTS pauses. Keep technical English terms as separate tokens in Latin script. Add light tashkeel ONLY on ambiguous words that may be mispronounced. "
       : "") +
     'Return ONLY valid JSON: {"segments":["spoken sentence 1","spoken sentence 2"]}. ' +
     "Return exactly " +

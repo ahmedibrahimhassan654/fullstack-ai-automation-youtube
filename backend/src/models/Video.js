@@ -77,6 +77,7 @@ const translationSchema = new mongoose.Schema(
       default: 'unknown',
     },
     translationAttempts: { type: Number, default: 1 },
+    source: { type: String, enum: ['ai', 'uploaded'], default: 'ai' },
     createdAt: { type: Date, default: Date.now },
   },
   { _id: false }
@@ -228,6 +229,9 @@ const videoSchema = new mongoose.Schema(
       segmentCount: { type: Number, default: 0 },
       uploadedAt: { type: Date, default: null },
       language: { type: String, default: null },
+      url: { type: String, default: null },
+      storagePath: { type: String, default: null },
+      storageProvider: { type: String, default: null },
     },
     originalLanguage: { type: String, default: 'en' },
     targetLanguages: { type: [String], default: [] },
