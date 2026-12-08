@@ -5,7 +5,7 @@ import { AuthGuard } from '@/components/auth-guard';
 import { AppShell } from '@/components/app-shell';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { CheckCircle2, AlertTriangle, Headphones, FileAudio, Upload, Youtube } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, Headphones, FileAudio, Upload } from 'lucide-react';
 
 const steps = [
   {
@@ -62,7 +62,7 @@ export default function DubbingGuidePage() {
               </p>
             </div>
             <Badge variant="secondary" className="gap-1">
-              <Youtube className="h-3.5 w-3.5" /> YouTube Audio Track
+              <Headphones className="h-3.5 w-3.5" /> YouTube Audio Track
             </Badge>
           </div>
 
