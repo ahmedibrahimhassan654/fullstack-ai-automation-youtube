@@ -1,4 +1,4 @@
-import { Router } from 'express';
+﻿import { Router } from 'express';
 import multer from 'multer';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { protect } from '../middleware/auth.middleware.js';
@@ -54,6 +54,7 @@ router.post('/:id/transcript/import', (req, res, next) => {
     next();
   });
 }, video.importTranscriptReference);
+router.delete('/:id/transcript/translation', video.deleteTranscriptTranslation);
 router.post('/:id/transcript/import-translation', (req, res, next) => {
   subtitleUpload(req, res, (err) => {
     if (err) return next(err);
@@ -68,3 +69,4 @@ router.get('/:id', video.getVideo);
 router.delete('/:id', video.deleteVideo);
 
 export default router;
+

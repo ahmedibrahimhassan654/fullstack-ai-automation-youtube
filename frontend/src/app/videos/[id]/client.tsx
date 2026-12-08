@@ -1479,6 +1479,26 @@ export default function VideoDetailClient({
                         >
                           {uploadingDubSrt ? "جارٍ الرفع..." : "رفع ملف الترجمة للدبلجة"}
                         </Button>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          disabled={uploadingDubSrt}
+                          onClick={async () => {
+                            if (!video) return;
+                            if (!window.confirm('حذف ملف الترجمة المرفوع لهذه اللغة؟')) return;
+                            setUploadingDubSrt(true);
+                            const res = await api.delete<{ video: VideoDetail }>(`/api/videos/${video._id}/transcript/translation?language=${encodeURIComponent(dubLanguage)}`);
+                            if (res.success) {
+                              toast.success(res.message || 'تم حذف ملف الترجمة.');
+                              if (res.data?.video) setVideo(res.data.video);
+                            } else {
+                              toast.error(res.message || 'فشل حذف ملف الترجمة.');
+                            }
+                            setUploadingDubSrt(false);
+                          }}
+                        >
+                          حذف ملف الترجمة
+                        </Button>
                       </div>
                     </div>
                     <Button

@@ -3192,6 +3192,20 @@ export const importTranscriptTranslation = asyncHandler(async (req, res) => {
   });
 });
 
+export const deleteTranscriptTranslation = asyncHandler(async (req, res) => {
+  const video = await Video.findById(req.params.id);
+  if (!video) { const err = new Error('Video not found'); err.statusCode = 404; throw err; }
+  if (!isOwnerOrAdminVideo(video, req.user)) { const err = new Error('Not authorized to update this video'); err.statusCode = 403; throw err; }
+  const language = String(req.query?.language || req.body?.language || '').trim();
+  if (!language) { const err = new Error('language is required'); err.statusCode = 400; throw err; }
+  video.translations = (video.translations || []).filter(t => t?.language !== language);
+  video.subtitles = (video.subtitles || []).filter(s => s?.language !== language);
+  video.targetLanguages = (video.targetLanguages || []).filter(l => l !== language);
+  await video.save();
+  emitVideoProgress(video);
+  res.status(200).json({ success: true, message: Deleted uploaded translation for , data: { video: await Video.findById(video._id).lean() } });
+});
+
 export const importTranscriptReference = asyncHandler(async (req, res) => {
   const video = await Video.findById(req.params.id);
   if (!video) {
@@ -3276,4 +3290,5 @@ export const importTranscriptReference = asyncHandler(async (req, res) => {
     data: { video: await Video.findById(video._id).lean() },
   });
 });
+
 
