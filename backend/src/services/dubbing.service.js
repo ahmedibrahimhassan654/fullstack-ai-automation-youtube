@@ -1045,10 +1045,21 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
 
   const tempFiles = [];
   const placed = [];
+  const cleanCueText = (value = '') => {
+    let out = String(value || '');
+    // Remove SRT/VTT timing lines if they leaked into text.
+    out = out.replace(/\b\d{1,2}:\d{2}:\d{2}[\.,]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[\.,]\d{1,3}\b/g, ' ');
+    out = out.replace(/\b\d{1,2}:\d{2}[\.,]\d{1,3}\s*-->\s*\d{1,2}:\d{2}[\.,]\d{1,3}\b/g, ' ');
+    // Remove standalone cue index lines/numbers.
+    out = out.replace(/^\s*\d{1,5}\s*$/gm, ' ');
+    out = out.replace(/\bWEBVTT\b/gi, ' ');
+    return out.replace(/\s+/g, ' ').trim();
+  };
+
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
     const nextSeg = segments[i + 1];
-    const text = String(seg.spokenText || seg.text || '').trim();
+    const text = cleanCueText(seg.spokenText || seg.text || '');
     if (!text) continue;
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
     const ssml = buildSsmlFromText(text, { basePitch: 0, baseRate: 1.0, lang: selectedVoice });
