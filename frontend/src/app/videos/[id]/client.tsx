@@ -255,6 +255,8 @@ export default function VideoDetailClient({
   const [selectedLanguage, setSelectedLanguage] = useState("");
   const [dubLanguage, setDubLanguage] = useState("");
   const [generatingDub, setGeneratingDub] = useState(false);
+  const [generatingDubMp3, setGeneratingDubMp3] = useState(false);
+  const [dubMp3Result, setDubMp3Result] = useState<string | null>(null);
   const [uploadingDubSrt, setUploadingDubSrt] = useState(false);
   const [dubSrtFile, setDubSrtFile] = useState<File | null>(null);
   const [importingReference, setImportingReference] = useState(false);
@@ -1538,20 +1540,35 @@ export default function VideoDetailClient({
                     </Button>
                     <Button
                       variant="outline"
+                      disabled={generatingDubMp3}
                       onClick={async () => {
                         if (!video) return;
-                        const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice });
-                        if (res.success) {
-                          toast.success(res.message || "Dub MP3 generated.");
-                          const url = (res.data as any)?.url;
-                          if (url) window.open(url, "_blank");
-                        } else {
-                          toast.error(res.message || "Failed to generate MP3 dub.");
+                        setGeneratingDubMp3(true);
+                        setDubMp3Result(null);
+                        try {
+                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice });
+                          if (res.success) {
+                            toast.success(res.message || "Dub MP3 generated.");
+                            const url = (res.data as any)?.url;
+                            if (url) { setDubMp3Result(url); window.open(url, "_blank"); }
+                          } else {
+                            toast.error(res.message || "Failed to generate MP3 dub.");
+                          }
+                        } catch (e:any) {
+                          toast.error(e?.message || "Failed to generate MP3 dub.");
+                        } finally {
+                          setGeneratingDubMp3(false);
                         }
                       }}
                     >
-                      Generate Dub MP3
+                      {generatingDubMp3 ? (<><Loader2 className="mr-2 h-4 w-4 animate-spin" />Generating MP3…</>) : "Generate Dub MP3"}
                     </Button>
+                    {generatingDubMp3 ? (
+                      <p className="text-xs text-muted-foreground">جاري توليد ملف MP3 المدبلج... قد يستغرق عدة دقائق حسب طول الفيديو.</p>
+                    ) : null}
+                    {dubMp3Result ? (
+                      <a href={dubMp3Result} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل آخر ملف MP3 مدبلج</a>
+                    ) : null}
                     <Button
                       variant="outline"
                       onClick={async () => {
