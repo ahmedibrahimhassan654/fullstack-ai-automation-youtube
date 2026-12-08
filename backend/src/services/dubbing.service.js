@@ -449,7 +449,7 @@ export const mergeCuesIntoSentences = (segments, videoDuration) => {
     }
     const gap = segment.start - current.end;
     const combined = `${current.texts.join(" ")} ${segment.text}`.replace(/\s+/g, " ");
-    const endsSentence = /[.!?ØŸÛ”â€¦]["'â€â€™)\]]?\s*$/.test(current.texts[current.texts.length - 1]);
+    const endsSentence = /[.!?؟…]["'\)\]]?\s*$/.test(current.texts[current.texts.length - 1]);
     if (gap <= 0.9 && combined.length <= 320 && !endsSentence) {
       current.end = segment.end;
       current.texts.push(segment.text);
@@ -961,3 +961,4 @@ export const generateDubbedVideo = async ({ video, language, voice = null, eleve
     cleanup([...tempFiles, mergedAudio, outputFile]);
   }
 };
+

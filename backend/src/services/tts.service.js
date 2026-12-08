@@ -1,4 +1,4 @@
-import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+﻿import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { env } from "../config/env.js";
 import fs from "fs";
 import os from "os";
@@ -637,9 +637,11 @@ const getPronAlias = (token) => {
 
 const addArabicSpeechBreaks = (xmlText) => {
   return String(xmlText || "")
-    .replace(/([??])\s*/g, '$1 <break time="180ms"/> ')
-    .replace(/([.?!])\s*/g, '$1 <break time="260ms"/> ')
-    .replace(/(:)\s*/g, '$1 <break time="220ms"/> ');
+    .replace(/([؟?])\s*/g, ' <break time="180ms"/> ')
+    .replace(/([،,؛;])\s*/g, ' <break time="140ms"/> ')
+    .replace(/([.])\s*/g, ' <break time="260ms"/> ')
+    .replace(/([!])\s*/g, ' <break time="220ms"/> ')
+    .replace(/(:)\s*/g, ' <break time="220ms"/> ');
 };
 
 const buildGoogleMixedLangSsml = (text, baseLanguageCode = "en-US") => {
@@ -797,7 +799,7 @@ export const splitIntoSpeechChunks = (text, maxLen = 260) => {
   // 1) break the text into sentences
   const sentences = [];
   let buffer = "";
-  for (const part of clean.split(/(?<=[.!?؟۔…])\s+/)) {
+  for (const part of clean.split(/(?<=[.!?ØŸÛ”â€¦])\s+/)) {
     const candidate = buffer ? `${buffer} ${part}` : part;
     if (candidate.length <= maxLen) {
       buffer = candidate;
@@ -916,7 +918,7 @@ const synthesizeChunkRobust = async (chunk, voice, rate, depth = 0) => {
  * Speaks a sentence that mixes scripts, giving every run the voice that is
  * native to it.
  *
- * "افتح ملف ISO من Kali Linux" is spoken as Arabic with an Arabic voice and
+ * "Ø§ÙØªØ­ Ù…Ù„Ù ISO Ù…Ù† Kali Linux" is spoken as Arabic with an Arabic voice and
  * the English names with an English voice, instead of the Arabic voice
  * mangling them into Arabic phonetics.
  */
@@ -1335,3 +1337,4 @@ export const synthesizeSpeech = async (text, voice, options = {}) => {
     wordSegments: shifted(finalWordSegments),
   };
 };
+
