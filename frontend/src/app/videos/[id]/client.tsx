@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthGuard } from "@/components/auth-guard";
 import { AppShell } from "@/components/app-shell";
@@ -1237,7 +1238,10 @@ export default function VideoDetailClient({
                     Replace the original video's audio with a synchronized
                     dubbed track while keeping the original footage and timing.
                     This is the video you publish to YouTube for the target
-                    language.
+                    language.{" "}
+                    <Link href="/dubbing-guide" className="text-primary underline">
+                      افتح دليل الدبلجة / MP3 workflow
+                    </Link>
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
