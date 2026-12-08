@@ -3203,7 +3203,7 @@ export const deleteTranscriptTranslation = asyncHandler(async (req, res) => {
   video.targetLanguages = (video.targetLanguages || []).filter(l => l !== language);
   await video.save();
   emitVideoProgress(video);
-  res.status(200).json({ success: true, message: Deleted uploaded translation for , data: { video: await Video.findById(video._id).lean() } });
+  res.status(200).json({ success: true, message: `Deleted uploaded translation for ${language}`, data: { video: await Video.findById(video._id).lean() } });
 });
 
 export const importTranscriptReference = asyncHandler(async (req, res) => {
@@ -3290,5 +3290,6 @@ export const importTranscriptReference = asyncHandler(async (req, res) => {
     data: { video: await Video.findById(video._id).lean() },
   });
 });
+
 
 
