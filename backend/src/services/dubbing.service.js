@@ -1000,8 +1000,6 @@ const buildSsmlFromText = (rawText, { basePitch = 0, baseRate = 1.0, lang='ar-XA
   else if (endsWithExclamation) { effectivePitch = Math.min(20, basePitch + 1.5); effectiveRate = Math.min(1.5, baseRate * 1.03); }
   const pitchStr = `${effectivePitch >= 0 ? "+" : ""}${effectivePitch}st`;
   const ratePercent = `${Math.round(effectiveRate * 100)}%`;
-  // wrap Latin tokens for clearer pronunciation
-  xmlSafe = xmlSafe.replace(/([A-Za-z][A-Za-z0-9+_.:-]*)/g, (m) => `<lang xml:lang="en-US">${m}</lang>`);
   return `<speak><prosody pitch="${pitchStr}" rate="${ratePercent}">${xmlSafe}</prosody></speak>`;
 };
 
