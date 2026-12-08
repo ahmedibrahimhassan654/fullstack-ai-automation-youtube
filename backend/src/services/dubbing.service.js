@@ -1038,8 +1038,11 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     throw err;
   }
 
-  const looksLikeGoogle = /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(voice || ''));
-  const selectedVoice = looksLikeGoogle ? String(voice) : (String(voice || '').trim() || env.googleTtsVoice || 'ar-XA-Wavenet-B');
+  const looksLikeEdge = /^[a-z]{2,3}-[A-Z]{2,4}-[A-Za-z]+Neural$/.test(String(voice || ''));
+  const looksLikeGoogle = !looksLikeEdge && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(voice || ''));
+  const looksLikeElevenLabs = Boolean(String(voice || '').trim()) && !looksLikeEdge && !looksLikeGoogle;
+  const provider = looksLikeElevenLabs ? 'elevenlabs' : (looksLikeEdge ? 'edge' : 'google');
+  const selectedVoice = String(voice || '').trim() || (provider === 'google' ? (env.googleTtsVoice || 'ar-XA-Wavenet-B') : (provider === 'elevenlabs' ? (env.elevenLabsDefaultVoiceId || '') : (VOICES[language] || VOICES.en)));
 
   const tempFiles = [];
   const placed = [];
@@ -1060,8 +1063,19 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     const text = cleanCueText(seg.spokenText || seg.text || '');
     if (!text) continue;
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
-    const ssml = buildSsmlFromText(text, { basePitch: 0, baseRate: 1.0, lang: selectedVoice });
-    await synthesizeGoogleSsmlToFile(ssml, selectedVoice, raw);
+    if (provider === 'google') {
+      const ssml = buildSsmlFromText(text, { basePitch: 0, baseRate: 1.0, lang: selectedVoice });
+      await synthesizeGoogleSsmlToFile(ssml, selectedVoice, raw);
+    } else {
+      const tts = await synthesizeSpeech(text, selectedVoice, {
+        provider,
+        googleVoice: looksLikeGoogle ? selectedVoice : undefined,
+        elevenLabsVoiceId: provider === 'elevenlabs' ? selectedVoice : undefined,
+        mixedScript: /[A-Za-z]/.test(text) && /[\u0600-\u06FF]/.test(text),
+      });
+      if (!tts?.buffer?.length) continue;
+      fs.writeFileSync(raw, tts.buffer);
+    }
     tempFiles.push(raw);
     let dur = await getAudioDurationSeconds(raw);
     if (!dur) dur = estimateSpeechSeconds(text, language);
