@@ -1003,12 +1003,13 @@ const buildSsmlFromText = (rawText, { basePitch = 0, baseRate = 1.0, lang='ar-XA
   return `<speak><prosody pitch="${pitchStr}" rate="${ratePercent}">${xmlSafe}</prosody></speak>`;
 };
 
-const synthesizeGoogleSsmlToFile = async (ssml, voiceName, outFile) => {
+const synthesizeGoogleSsmlToFile = async (ssml, voiceName, outFile, { speakingRate = 1.0 } = {}) => {
   if (!env.googleTtsApiKey) throw new Error("GOOGLE_TTS_API_KEY is not configured");
   const name = String(voiceName || env.googleTtsVoice || "ar-XA-Wavenet-B").trim();
   const languageCode = name.split("-").slice(0,2).join("-");
   const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(env.googleTtsApiKey)}`;
-  const res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ input:{ ssml }, voice:{ languageCode, name }, audioConfig:{ audioEncoding:'MP3', speakingRate: 1.0, pitch: 0.0 } }) });
+  const safeRate = Math.min(2.0, Math.max(0.7, Number(speakingRate) || 1.0));
+  const res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ input:{ ssml }, voice:{ languageCode, name }, audioConfig:{ audioEncoding:'MP3', speakingRate: safeRate, pitch: 0.0 } }) });
   const data = await res.json().catch(()=> ({}));
   if (!res.ok) throw new Error(data?.error?.message || `Google TTS failed (${res.status})`);
   const buffer = Buffer.from(String(data.audioContent || ""), 'base64');
@@ -1079,10 +1080,20 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     expectedWords += countWords(sourceText || text);
     if (!text) { skippedCues += 1; continue; }
     sentWords += countWords(text);
+    const nextStart = Number(nextSeg?.start);
+    const cueDur = Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
+    // Allow slight overflow into gap before next cue, but avoid hard clipping when possible.
+    const maxAllowed = Number.isFinite(nextStart) && nextStart > Number(seg.start || 0)
+      ? Math.max(cueDur, nextStart - Number(seg.start || 0) - 0.08)
+      : Math.max(cueDur, cueDur + 1.5);
+    const words = countWords(text);
+    const naturalWps = /[\u0600-\u06FF]/.test(text) ? 2.2 : 2.6;
+    const neededRate = words > 0 ? Math.min(1.6, Math.max(1.0, (words / Math.max(0.4, cueDur)) / naturalWps)) : 1.0;
+
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
     if (provider === 'google') {
       const ssml = buildSsmlFromText(text, { basePitch: 0, baseRate: 1.0, lang: selectedVoice });
-      await synthesizeGoogleSsmlToFile(ssml, selectedVoice, raw);
+      await synthesizeGoogleSsmlToFile(ssml, selectedVoice, raw, { speakingRate: neededRate });
     } else {
       const tts = await synthesizeSpeech(text, selectedVoice, {
         provider,
@@ -1097,16 +1108,11 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     let dur = await getAudioDurationSeconds(raw);
     if (!dur) dur = estimateSpeechSeconds(text, language);
 
-    const nextStart = Number(nextSeg?.start);
-    const slotEnd = Number.isFinite(nextStart) && nextStart > Number(seg.start || 0)
-      ? Math.max(0.4, nextStart - Number(seg.start || 0) - 0.05)
-      : Math.max(0.4, (Number(seg.end) || 0) - (Number(seg.start) || 0));
-    const slot = Math.max(0.4, slotEnd);
     let finalFile = raw;
     let finalDur = dur;
-    const safeMax = Math.max(0.5, slot * 0.98);
+    const safeMax = Math.max(0.5, maxAllowed);
     if (dur > safeMax) {
-      const tempo = Math.min(1.45, Math.max(1.0, dur / safeMax));
+      const tempo = Math.min(1.75, Math.max(1.0, dur / safeMax));
       if (tempo > 1.02) {
         const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
         tempFiles.push(fitted);
@@ -1114,26 +1120,26 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
         if (finalDur > 0) { finalFile = fitted; compressedCues += 1; }
       }
     }
-    // Hard-trim to slot to prevent overlap into next cue.
-    const maxDur = Math.max(0.3, slot);
-    if ((finalDur || dur) > maxDur + 0.02) {
+    // Trim only when it would collide with next cue.
+    const hardMax = Math.max(0.3, maxAllowed);
+    if ((finalDur || dur) > hardMax + 0.02) {
       const trimmed = path.join(TEMP_DIR, `dub-mp3-trim-${fileId}-${language}-${i}-${Date.now()}.wav`);
       tempFiles.push(trimmed);
       await runFfmpeg([
         '-y',
         '-i', finalFile,
-        '-t', maxDur.toFixed(3),
-        '-af', 'afade=t=out:st=' + Math.max(0, maxDur - 0.03).toFixed(3) + ':d=0.03',
+        '-t', hardMax.toFixed(3),
+        '-af', 'afade=t=out:st=' + Math.max(0, hardMax - 0.05).toFixed(3) + ':d=0.05',
         '-ac', '1',
         '-ar', '24000',
         trimmed,
       ], { cwd: TEMP_DIR });
       finalFile = trimmed;
-      finalDur = Math.min(finalDur || dur, maxDur);
+      finalDur = Math.min(finalDur || dur, hardMax);
       trimmedCues += 1;
     }
     generatedCues += 1;
-    placed.push({ startMs: Math.round((Number(seg.start) || 0) * 1000), file: finalFile, dur: finalDur || dur, maxDur });
+    placed.push({ startMs: Math.round((Number(seg.start) || 0) * 1000), file: finalFile, dur: finalDur || dur, maxDur: hardMax });
     if (onProgress) await onProgress(Math.min(90, 35 + Math.round(((i + 1) / segments.length) * 55)));
   }
 
