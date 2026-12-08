@@ -1694,6 +1694,23 @@ export default function VideoDetailClient({
                               <div className="flex items-center gap-3">
                                 <a href={track.url} target="_blank" rel="noreferrer" className="text-xs underline">تنزيل / تشغيل MP3</a>
                                 {track.finalSrtUrl ? <a href={track.finalSrtUrl} target="_blank" rel="noreferrer" className="text-xs underline">SRT النهائي</a> : null}
+                                <button
+                                  type="button"
+                                  className="text-xs text-red-600 underline"
+                                  onClick={async () => {
+                                    if (!video?._id) return;
+                                    if (!confirm('حذف ملف الصوت هذا؟')) return;
+                                    const res = await api.delete<any>(`/api/videos/${video._id}/dub-audio-track?url=${encodeURIComponent(track.url)}`);
+                                    if (res.success) {
+                                      toast.success('تم حذف ملف الصوت.');
+                                      if ((res.data as any)?.video) setVideo((res.data as any).video);
+                                    } else {
+                                      toast.error(res.message || 'تعذر حذف ملف الصوت.');
+                                    }
+                                  }}
+                                >
+                                  حذف
+                                </button>
                               </div>
                             </div>
                           ))}

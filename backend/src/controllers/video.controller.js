@@ -2900,6 +2900,24 @@ export const cancelDubbing = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, message: "Dubbing cancelled", data: { video: await Video.findById(video._id).lean() } });
 });
 
+
+export const deleteDubAudioTrack = asyncHandler(async (req, res) => {
+  const video = await Video.findById(req.params.id);
+  if (!video) { const err = new Error('Video not found'); err.statusCode = 404; throw err; }
+  if (video.user.toString() !== req.user._id.toString() && req.user.role !== 'admin') { const err = new Error('Not authorized'); err.statusCode = 403; throw err; }
+  const url = String(req.query.url || req.body?.url || '').trim();
+  const createdAt = String(req.query.createdAt || req.body?.createdAt || '').trim();
+  const before = (video.dubAudioTracks || []).length;
+  video.dubAudioTracks = (video.dubAudioTracks || []).filter((t) => {
+    if (url) return String(t.url || '') !== url;
+    if (createdAt) return String(new Date(t.createdAt || 0).toISOString()) !== createdAt;
+    return true;
+  });
+  if ((video.dubAudioTracks || []).length === before) { const err = new Error('Dub MP3 track not found'); err.statusCode = 404; throw err; }
+  const updated = await Video.findByIdAndUpdate(video._id, { $set: { dubAudioTracks: video.dubAudioTracks } }, { new: true }).lean();
+  if (updated) emitVideoProgress(updated);
+  res.status(200).json({ success: true, message: 'Dub MP3 track deleted', data: { video: updated } });
+});
 export const deleteDub = asyncHandler(async (req, res) => {
   const video = await Video.findById(req.params.id);
   if (!video) {

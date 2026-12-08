@@ -47,6 +47,7 @@ router.post('/:id/lessons/:language/publish', video.publishLessonVideo);
 router.post('/:id/dub', video.dubVideo);
 router.post('/:id/dub-mp3', video.dubVideoMp3);
 router.post('/:id/dub/cancel', video.cancelDubbing);
+router.delete('/:id/dub-audio-track', video.deleteDubAudioTrack);
 router.delete('/:id/dub', video.deleteDub);
 router.post('/:id/translate', video.translateVideo);
 router.post('/:id/transcript/import', (req, res, next) => {
