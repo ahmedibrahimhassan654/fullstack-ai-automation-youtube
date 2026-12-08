@@ -1049,7 +1049,8 @@ export const dubVideoMp3 = asyncHandler(async (req, res) => {
   const voice = String(req.body?.voice || req.body?.voiceId || '').trim() || null;
   const voiceName = String(req.body?.voiceName || '').trim() || null;
   const provider = String(req.body?.provider || '').trim() || null;
-  const result = await generateDubbedMp3Track({ video, language, voice });
+  const noTrim = req.body?.noTrim !== false;
+  const result = await generateDubbedMp3Track({ video, language, voice, noTrim });
   const track = {
     language,
     url: result.url,

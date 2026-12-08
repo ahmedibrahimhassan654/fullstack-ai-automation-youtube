@@ -282,6 +282,7 @@ export default function VideoDetailClient({
   const [generatingDub, setGeneratingDub] = useState(false);
   const [generatingDubMp3, setGeneratingDubMp3] = useState(false);
   const [dubMp3Result, setDubMp3Result] = useState<string | null>(null);
+  const [dubMp3NoTrim, setDubMp3NoTrim] = useState(true);
   const [uploadingDubSrt, setUploadingDubSrt] = useState(false);
   const [dubSrtFile, setDubSrtFile] = useState<File | null>(null);
   const [importingReference, setImportingReference] = useState(false);
@@ -1580,7 +1581,7 @@ export default function VideoDetailClient({
                           const looksLikeGoogle = !looksLikeEdge && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(dubEdgeVoice || ''));
                           const provider = selectedEleven ? 'elevenlabs' : (looksLikeEdge ? 'edge' : (looksLikeGoogle ? 'google' : (dubEdgeVoice ? 'elevenlabs' : 'google')));
                           const voiceName = selectedEleven?.name || selectedGoogle?.label || (looksLikeEdge ? dubEdgeVoice : (dubEdgeVoice || null));
-                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice, voiceName, provider });
+                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice, voiceName, provider, noTrim: dubMp3NoTrim });
                           if (res.success) {
                             toast.success(res.message || "Dub MP3 generated.");
                             const url = (res.data as any)?.url;
@@ -1598,6 +1599,10 @@ export default function VideoDetailClient({
                     >
                       {generatingDubMp3 ? (<><Loader2 className="mr-2 h-4 w-4 animate-spin" />Generating MP3…</>) : "Generate Dub MP3"}
                     </Button>
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <input type="checkbox" checked={dubMp3NoTrim} onChange={(e) => setDubMp3NoTrim(e.target.checked)} />
+                      لا تقص الكلمات (إذا كانت الجملة تحتاج وقتًا أطول فسيُمدّد الصوت وقد يتداخل قليلًا مع الجملة التالية)
+                    </label>
                     {generatingDubMp3 ? (
                       <p className="text-xs text-muted-foreground">جاري توليد ملف MP3 المدبلج... قد يستغرق عدة دقائق حسب طول الفيديو.</p>
                     ) : null}

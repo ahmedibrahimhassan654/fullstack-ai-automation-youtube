@@ -1018,7 +1018,7 @@ const synthesizeGoogleSsmlToFile = async (ssml, voiceName, outFile, { speakingRa
   return outFile;
 };
 
-export const generateDubbedMp3Track = async ({ video, language, voice = null, onProgress = null }) => {
+export const generateDubbedMp3Track = async ({ video, language, voice = null, noTrim = true, onProgress = null }) => {
   const fileId = String(video?._id || 'dub');
   const videoDuration = Math.max(0, Number(video?.durationSeconds) || 0);
   const segments = normalizeSegmentTiming(
@@ -1122,7 +1122,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
     }
     // Trim only when it would collide with next cue.
     const hardMax = Math.max(0.3, maxAllowed);
-    if ((finalDur || dur) > hardMax + 0.02) {
+    if (!noTrim && (finalDur || dur) > hardMax + 0.02) {
       const trimmed = path.join(TEMP_DIR, `dub-mp3-trim-${fileId}-${language}-${i}-${Date.now()}.wav`);
       tempFiles.push(trimmed);
       await runFfmpeg([
@@ -1146,7 +1146,8 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
   if (!placed.length) throw new Error('No audio segments were generated');
 
   const lastCueEnd = Math.max(...segments.map((s) => Number(s.end || 0) * 1000), 0);
-  const detectedDurationMs = Math.max(videoDuration * 1000, lastCueEnd + 1000);
+  const lastPlacedEnd = Math.max(0, ...placed.map((p) => (Number(p.startMs) || 0) + ((Number(p.dur) || 0) * 1000)));
+  const detectedDurationMs = Math.max(videoDuration * 1000, lastCueEnd + 1000, lastPlacedEnd + 500);
   const finalLengthSec = (detectedDurationMs / 1000).toFixed(3);
   const out = path.join(TEMP_DIR, `dub-track-${fileId}-${language}-${Date.now()}.mp3`);
   tempFiles.push(out);
@@ -1186,8 +1187,11 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, on
       coveragePercent,
       compressedCues,
       trimmedCues,
+      noTrim: Boolean(noTrim),
       mode: 'text-coverage', // compares uploaded translation text sent to TTS; audio ASR verification not included
-      note: 'مقارنة تغطية نص الترجمة المرفوع مع النص الذي تم إرساله فعليًا لتوليد الصوت. ليست تفريغًا صوتيًا (ASR).',
+      note: noTrim
+        ? 'لم يتم قص أي كلمات. إذا كان الكيو قصيرًا قد يمتد الصوت قليلًا فوق الكيو التالي لتجنب فقدان الكلمات.'
+        : 'مقارنة تغطية نص الترجمة المرفوع مع النص الذي تم إرساله فعليًا لتوليد الصوت. ليست تفريغًا صوتيًا (ASR).',
     };
     return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(detectedDurationMs/1000), qaReport };
   } finally {
