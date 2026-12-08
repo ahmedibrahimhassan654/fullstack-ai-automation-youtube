@@ -284,6 +284,7 @@ export default function VideoDetailClient({
   const [generatingDubMp3, setGeneratingDubMp3] = useState(false);
   const [dubMp3Result, setDubMp3Result] = useState<string | null>(null);
   const [dubMp3NoTrim, setDubMp3NoTrim] = useState(true);
+  const [dubMp3AiRepair, setDubMp3AiRepair] = useState(false);
   const [uploadingDubSrt, setUploadingDubSrt] = useState(false);
   const [dubSrtFile, setDubSrtFile] = useState<File | null>(null);
   const [importingReference, setImportingReference] = useState(false);
@@ -1582,7 +1583,7 @@ export default function VideoDetailClient({
                           const looksLikeGoogle = !looksLikeEdge && /^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(String(dubEdgeVoice || ''));
                           const provider = selectedEleven ? 'elevenlabs' : (looksLikeEdge ? 'edge' : (looksLikeGoogle ? 'google' : (dubEdgeVoice ? 'elevenlabs' : 'google')));
                           const voiceName = selectedEleven?.name || selectedGoogle?.label || (looksLikeEdge ? dubEdgeVoice : (dubEdgeVoice || null));
-                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice, voiceName, provider, noTrim: dubMp3NoTrim });
+                          const res = await api.post<any>(`/api/videos/${video._id}/dub-mp3`, { language: dubLanguage, voice: dubEdgeVoice, voiceName, provider, noTrim: dubMp3NoTrim, aiRepair: dubMp3AiRepair });
                           if (res.success) {
                             toast.success(res.message || "Dub MP3 generated.");
                             const url = (res.data as any)?.url;
@@ -1603,6 +1604,10 @@ export default function VideoDetailClient({
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
                       <input type="checkbox" checked={dubMp3NoTrim} onChange={(e) => setDubMp3NoTrim(e.target.checked)} />
                       لا تقص الكلمات (إذا كانت الجملة تحتاج وقتًا أطول فسيُمدّد الصوت وقد يتداخل قليلًا مع الجملة التالية)
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <input type="checkbox" checked={dubMp3AiRepair} onChange={(e) => setDubMp3AiRepair(e.target.checked)} />
+                      AI Repair قبل التوليد (يقارن مع الإنجليزي ويصلح المصطلحات/الترقيم وينشئ SRT نهائي أوضح)
                     </label>
                     {generatingDubMp3 ? (
                       <p className="text-xs text-muted-foreground">جاري توليد ملف MP3 المدبلج... قد يستغرق عدة دقائق حسب طول الفيديو.</p>

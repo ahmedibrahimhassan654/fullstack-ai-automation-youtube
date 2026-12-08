@@ -4,6 +4,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import { env } from '../config/env.js';
+import { repairDubTranslationSegmentsWithAI } from './aiMetadata.service.js';
 import { resolveSourcePath, storeFile, isLocalStorage } from './storage.service.js';
 import { repairTranslationSegments } from './technicalTerms.service.js';
 import { synthesizeSpeech, VOICES } from './tts.service.js';
@@ -1069,7 +1070,7 @@ const repairDubSegmentsFromReference = (segments = [], referenceSegments = []) =
   });
 };
 
-export const generateDubbedMp3Track = async ({ video, language, voice = null, noTrim = true, onProgress = null }) => {
+export const generateDubbedMp3Track = async ({ video, language, voice = null, noTrim = true, aiRepair = false, onProgress = null }) => {
   const fileId = String(video?._id || 'dub');
   const videoDuration = Math.max(0, Number(video?.durationSeconds) || 0);
   let segments = normalizeSegmentTiming(
@@ -1086,6 +1087,22 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
 
   // Auto-repair technical terms/punctuation using original English reference when available.
   const referenceSegments = Array.isArray(video?.transcriptSegments) ? video.transcriptSegments : [];
+  if (aiRepair) {
+    try {
+      if (onProgress) await onProgress(38);
+      const repaired = await repairDubTranslationSegmentsWithAI({ segments, referenceSegments, targetLanguage: language });
+      if (Array.isArray(repaired) && repaired.length === segments.length) {
+        segments = normalizeSegmentTiming(repaired.map((s, i) => ({
+          ...segments[i],
+          ...s,
+          start: Number(segments[i]?.start) || 0,
+          end: Number(segments[i]?.end) || 0,
+        })), videoDuration);
+      }
+    } catch (e) {
+      console.warn('[dub-mp3] AI repair failed, continuing with deterministic repair:', e?.message || e);
+    }
+  }
   if (referenceSegments.length) {
     segments = normalizeSegmentTiming(repairDubSegmentsFromReference(segments, referenceSegments), videoDuration);
   }
@@ -1303,9 +1320,10 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
       compressedCues,
       trimmedCues,
       noTrim: Boolean(noTrim),
+      aiRepair: Boolean(aiRepair),
       mode: 'text-coverage', // compares uploaded translation text sent to TTS; audio ASR verification not included
       note: noTrim
-        ? 'لم يتم قص أي كلمات. إذا كان الكيو قصيرًا قد يمتد الصوت قليلًا فوق الكيو التالي لتجنب فقدان الكلمات.'
+        ? `لم يتم قص أي كلمات${aiRepair ? ' (بعد AI Repair)' : ''}. إذا كان الكيو قصيرًا قد يمتد الصوت قليلًا فوق الكيو التالي لتجنب فقدان الكلمات.`
         : 'مقارنة تغطية نص الترجمة المرفوع مع النص الذي تم إرساله فعليًا لتوليد الصوت. ليست تفريغًا صوتيًا (ASR).',
     };
     return { language, url: result.url, storagePath: result.storagePath, storageProvider: result.provider, voice: selectedVoice, durationSeconds: Math.round(detectedDurationMs/1000), qaReport, finalSrtUrl };

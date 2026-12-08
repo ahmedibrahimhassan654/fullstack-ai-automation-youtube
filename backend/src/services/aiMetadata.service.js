@@ -2737,3 +2737,56 @@ export const generateYouTubeSeoPackage = async ({
     },
   };
 };
+
+export const repairDubTranslationSegmentsWithAI = async ({ segments = [], referenceSegments = [], targetLanguage = 'ar' }) => {
+  const src = (Array.isArray(segments) ? segments : []).map((s, i) => ({
+    i,
+    start: Number(s.start) || 0,
+    end: Number(s.end) || 0,
+    text: String(s.text || '').trim(),
+    spokenText: String(s.spokenText || s.text || '').trim(),
+  })).filter(s => s.text);
+  if (!src.length) return [];
+  const ref = (Array.isArray(referenceSegments) ? referenceSegments : []).map((s) => ({
+    start: Number(s.start) || 0,
+    end: Number(s.end) || 0,
+    text: String(s.text || '').trim(),
+  })).filter(s => s.text);
+
+  const prompt = [
+    'You repair subtitle translation segments for educational programming/tech video dubbing.',
+    'Return JSON ONLY as {"segments":[{"i":0,"text":"...","spokenText":"..."}]}.',
+    'Rules:',
+    '- Keep same segment count and same i values. Do not merge or split segments.',
+    '- Do not omit any meaning/word from the Arabic text except obvious duplication; preserve every idea.',
+    '- Fix broken technical terms using the English reference (e.g. WEP/WPA/WPA2/MAC/IP/DNS). Keep technical terms/acronyms in English.',
+    '- Add natural Arabic punctuation for clear speech.',
+    '- spokenText should be easy to pronounce by TTS (can spell acronyms in Arabic letters when helpful, like MAC -> ماك, WPA2 -> دبليو بي إيه 2) but keep text readable.',
+    '- Keep it Modern Standard Arabic, clear and natural, not literal/robotic.',
+    '- No markdown.',
+    '',
+    'Target language: ' + targetLanguage,
+    '',
+    'English reference segments (timed):',
+    JSON.stringify(ref.slice(0, 400)),
+    '',
+    'Arabic segments to repair (timed):',
+    JSON.stringify(src.slice(0, 400)),
+  ].join('\n');
+
+  const raw = await callDeepSeekCompletionOnce([{ role: 'user', content: prompt }], { temperature: 0.2, max_tokens: 4000 });
+  const jsonText = String(raw || '').trim().replace(/^```json\s*/i,'').replace(/^```\s*/i,'').replace(/```$/,'').trim();
+  let parsed;
+  try { parsed = JSON.parse(jsonText); } catch {
+    const m = jsonText.match(/\{[\s\S]*\}/);
+    parsed = m ? JSON.parse(m[0]) : null;
+  }
+  const out = Array.isArray(parsed?.segments) ? parsed.segments : [];
+  const byI = new Map(out.map((s) => [Number(s.i), s]));
+  return src.map((s) => {
+    const r = byI.get(s.i) || {};
+    const text = String(r.text || s.text).trim() || s.text;
+    const spokenText = String(r.spokenText || r.text || s.spokenText || text).trim() || text;
+    return { ...s, text, spokenText };
+  });
+};
