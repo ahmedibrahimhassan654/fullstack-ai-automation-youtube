@@ -2774,12 +2774,24 @@ export const repairDubTranslationSegmentsWithAI = async ({ segments = [], refere
     JSON.stringify(src.slice(0, 400)),
   ].join('\n');
 
-  const raw = await callDeepSeekCompletionOnce([{ role: 'user', content: prompt }], { temperature: 0.2, max_tokens: 4000 });
-  const jsonText = String(raw || '').trim().replace(/^```json\s*/i,'').replace(/^```\s*/i,'').replace(/```$/,'').trim();
-  let parsed;
-  try { parsed = JSON.parse(jsonText); } catch {
+  const raw = await callDeepSeekCompletionOnce([{ role: 'user', content: prompt }], { temperature: 0.2, max_tokens: 8000 });
+  let jsonText = String(raw || '').trim().replace(/^```json\s*/i,'').replace(/^```\s*/i,'').replace(/```$/,'').trim();
+  const tryParse = (t) => {
+    try { return JSON.parse(t); } catch {}
+    try { return JSON.parse(t.replace(/,\s*([}\]])/g, '$1')); } catch {}
+    return null;
+  };
+  let parsed = tryParse(jsonText);
+  if (!parsed) {
     const m = jsonText.match(/\{[\s\S]*\}/);
-    parsed = m ? JSON.parse(m[0]) : null;
+    if (m) parsed = tryParse(m[0]);
+  }
+  if (!parsed) {
+    // last resort: recover segment objects
+    const objs = [...jsonText.matchAll(/\{\s*"i"\s*:\s*\d+[\s\S]*?"spokenText"\s*:\s*"(?:\\.|[^"\\])*"\s*\}/g)].map(x => {
+      try { return JSON.parse(x[0].replace(/,\s*([}\]])/g, '$1')); } catch { return null; }
+    }).filter(Boolean);
+    if (objs.length) parsed = { segments: objs };
   }
   const out = Array.isArray(parsed?.segments) ? parsed.segments : [];
   const byI = new Map(out.map((s) => [Number(s.i), s]));

@@ -1065,11 +1065,13 @@ export const dubVideoMp3 = asyncHandler(async (req, res) => {
     finalSrtUrl: result.finalSrtUrl || null,
     createdAt: new Date(),
   };
-  video.dubAudioTracks = Array.isArray(video.dubAudioTracks) ? video.dubAudioTracks : [];
-  video.dubAudioTracks.unshift(track);
-  await video.save();
-  emitVideoProgress(video);
-  res.status(200).json({ success: true, message: 'Dubbed MP3 track generated', data: { ...result, track, video: await Video.findById(video._id).lean() } });
+  const updatedVideo = await Video.findByIdAndUpdate(
+    video._id,
+    { $push: { dubAudioTracks: { $each: [track], $position: 0 } } },
+    { new: true }
+  ).lean();
+  if (updatedVideo) emitVideoProgress(updatedVideo);
+  res.status(200).json({ success: true, message: 'Dubbed MP3 track generated', data: { ...result, track, video: updatedVideo } });
 });
 export const dubVideo = asyncHandler(async (req, res) => {
   const video = await Video.findById(req.params.id);
