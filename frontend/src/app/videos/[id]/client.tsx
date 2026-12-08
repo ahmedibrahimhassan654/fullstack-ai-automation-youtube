@@ -1055,10 +1055,44 @@ export default function VideoDetailClient({
               {meta && (
                 <Card>
                   <CardHeader>
-                    <CardTitle>Generated AI metadata</CardTitle>
-                    <CardDescription>
-                      {meta.model || "AI model"}
-                    </CardDescription>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <CardTitle>Generated AI metadata</CardTitle>
+                        <CardDescription>
+                          {meta.model || "AI model"}
+                        </CardDescription>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={async () => {
+                          const finalTitle = video.title || meta.titles?.[0] || "";
+                          const finalDescription = video.description || meta.descriptions?.[0] || "";
+                          const finalTags = (video.aiMetadata?.tags?.length ? video.aiMetadata.tags : (meta.tags || []));
+                          const finalHashtags = (meta.hashtags || []).map((h: string) => h.startsWith('#') ? h : `#${h}`);
+                          const finalChapters = (video.aiMetadata?.chapters?.length ? video.aiMetadata.chapters : (meta.chapters || []));
+                          const text = [
+                            `Title: ${finalTitle}`,
+                            '',
+                            'Description:',
+                            finalDescription,
+                            finalHashtags.length ? `\nHashtags:\n${finalHashtags.join(' ')}` : '',
+                            finalTags.length ? `\nTags:\n${finalTags.join(', ')}` : '',
+                            finalChapters.length ? `\nChapters:\n${finalChapters.map((c: any) => `${c.time} ${c.title}`).join('\n')}` : '',
+                          ].filter(Boolean).join('\n');
+                          try {
+                            await navigator.clipboard.writeText(text);
+                            toast.success('تم نسخ بيانات الميتاداتا النهائية.');
+                          } catch {
+                            toast.error('تعذر النسخ.');
+                          }
+                        }}
+                      >
+                        <Copy className="mr-2 h-4 w-4" />
+                        Copy
+                      </Button>
+                    </div>
                   </CardHeader>
                   <CardContent>
                     <Tabs defaultValue="summary" className="w-full">
