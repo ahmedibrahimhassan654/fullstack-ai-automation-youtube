@@ -14,13 +14,16 @@ interface ToastItem {
   id: number;
   type: ToastType;
   message: string;
+  persistent?: boolean;
 }
 
+type ToastOptions = { duration?: number | null; persistent?: boolean };
+
 interface ToastApi {
-  toast: (type: ToastType, message: string) => void;
-  success: (message: string) => void;
-  error: (message: string) => void;
-  info: (message: string) => void;
+  toast: (type: ToastType, message: string, options?: ToastOptions) => void;
+  success: (message: string, options?: ToastOptions) => void;
+  error: (message: string, options?: ToastOptions) => void;
+  info: (message: string, options?: ToastOptions) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -33,10 +36,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toast = useCallback(
-    (type: ToastType, message: string) => {
+    (type: ToastType, message: string, options?: ToastOptions) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev, { id, type, message }]);
-      window.setTimeout(() => remove(id), 4500);
+      const persistent = options?.persistent === true || options?.duration === null || options?.duration === 0;
+      setToasts((prev) => [...prev, { id, type, message, persistent }]);
+      if (!persistent) {
+        const duration = typeof options?.duration === "number" && options.duration > 0 ? options.duration : 4500;
+        window.setTimeout(() => remove(id), duration);
+      }
     },
     [remove],
   );
@@ -44,9 +51,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const api = useMemo<ToastApi>(
     () => ({
       toast,
-      success: (message) => toast("success", message),
-      error: (message) => toast("error", message),
-      info: (message) => toast("info", message),
+      success: (message, options) => toast("success", message, options),
+      error: (message, options) => toast("error", message, options),
+      info: (message, options) => toast("info", message, options),
     }),
     [toast],
   );
@@ -67,10 +74,22 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             }`}
             role="status"
           >
-            <p className="font-medium">
-              {t.type === "success" ? "Success" : t.type === "error" ? "Error" : "Info"}
-            </p>
-            <p className="mt-0.5 leading-snug">{t.message}</p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-medium">
+                  {t.type === "success" ? "Success" : t.type === "error" ? "Error" : "Info"}
+                </p>
+                <p className="mt-0.5 leading-snug">{t.message}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => remove(t.id)}
+                className="shrink-0 rounded px-1 text-xs opacity-70 hover:opacity-100"
+                aria-label="Close notification"
+              >
+                ✕
+              </button>
+            </div>
           </div>
         ))}
       </div>

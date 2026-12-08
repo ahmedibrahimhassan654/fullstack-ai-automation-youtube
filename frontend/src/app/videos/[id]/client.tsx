@@ -1576,7 +1576,7 @@ export default function VideoDetailClient({
                         if (!video) return;
                         setGeneratingDubMp3(true);
                         setDubMp3Result(null);
-                        if (dubMp3AiRepair) toast.info('AI Repair شغال الآن... استنى لحد ما يخلص ثم يبدأ/يكمل توليد MP3.');
+                        if (dubMp3AiRepair) toast.info('جارٍ تنفيذ AI Repair الآن. يتم مراجعة الترجمة مقارنةً بالإنجليزي وإصلاح المصطلحات/الترقيم قبل توليد الصوت. برجاء الانتظار وعدم إغلاق الصفحة حتى تكتمل العملية.', { persistent: true });
                         try {
                           const selectedEleven = elevenVoices.find((v) => v.voice_id === dubEdgeVoice);
                           const selectedGoogle = (googleVoiceOptionsByLang[dubLanguage] || []).find((v) => v.name === dubEdgeVoice);
@@ -1610,7 +1610,7 @@ export default function VideoDetailClient({
                       <input type="checkbox" checked={dubMp3AiRepair} onChange={(e) => {
                         const checked = e.target.checked;
                         setDubMp3AiRepair(checked);
-                        if (checked) toast.info('تم تفعيل AI Repair: سيعمل أثناء الضغط على Generate Dub MP3 وقد يستغرق وقتًا أطول.');
+                        if (checked) toast.info('تم تفعيل AI Repair. عند الضغط على Generate Dub MP3 سيقوم النظام أولًا بمراجعة الترجمة وإصلاح المصطلحات/الترقيم، ثم ينشئ ملف MP3 وملف SRT النهائي. هذه الخطوة قد تستغرق وقتًا أطول — انتظر حتى تكتمل.', { persistent: true });
                       }} />
                       AI Repair قبل التوليد (يقارن مع الإنجليزي ويصلح المصطلحات/الترقيم وينشئ SRT نهائي أوضح)
                     </label>
