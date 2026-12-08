@@ -3149,37 +3149,25 @@ export const importTranscriptTranslation = asyncHandler(async (req, res) => {
   if (subIdx >= 0) video.subtitles[subIdx] = { ...(video.subtitles[subIdx].toObject?.() || video.subtitles[subIdx]), ...subEntry };
   else video.subtitles.push(subEntry);
 
-  // If source segments exist, map translated segments by timing overlap/order.
+  // For manually uploaded translated SRT/VTT, preserve the uploaded text and timings as-is.
+  // Mapping to source segments can drop or scramble user-provided wording.
   const sourceSegs = Array.isArray(video.transcriptSegments) ? video.transcriptSegments : [];
-  let translationSegments;
-  if (sourceSegs.length) {
-    translationSegments = sourceSegs.map((src, i) => {
-      const srcStart = Number(src.start) || 0;
-      const srcEnd = Number(src.end) || 0;
-      const mid = srcStart + ((srcEnd - srcStart) / 2);
-      const byTime = segments.find((t) => mid >= (Number(t.start) || 0) && mid <= (Number(t.end) || 0) + 0.05);
-      const byIndex = segments[i];
-      const picked = byTime || byIndex;
-      const text = String(picked?.text || src.text || "").trim();
-      return {
-        start: srcStart,
-        end: srcEnd,
-        text,
-        spokenText: text,
-        originalText: String(src.text || "").trim(),
-        originalSpokenText: String(src.spokenText || src.text || "").trim(),
-      };
-    });
-  } else {
-    translationSegments = segments.map((s) => ({
-      start: Number(s.start) || 0,
-      end: Number(s.end) || 0,
-      text: String(s.text || "").trim(),
-      spokenText: String(s.text || "").trim(),
-      originalText: "",
-      originalSpokenText: "",
-    }));
-  }
+  const translationSegments = segments.map((s, i) => {
+    const start = Number(s.start) || 0;
+    const end = Number(s.end) || 0;
+    const mid = start + ((end - start) / 2);
+    const srcByTime = sourceSegs.find((src) => mid >= (Number(src.start) || 0) && mid <= (Number(src.end) || 0) + 0.05);
+    const src = srcByTime || sourceSegs[i] || {};
+    const text = String(s.text || "").trim();
+    return {
+      start,
+      end,
+      text,
+      spokenText: text,
+      originalText: String(src.text || "").trim(),
+      originalSpokenText: String(src.spokenText || src.text || "").trim(),
+    };
+  });
 
   video.translations = Array.isArray(video.translations) ? video.translations : [];
   const trIdx = video.translations.findIndex((t) => t?.language === language);
@@ -3288,3 +3276,4 @@ export const importTranscriptReference = asyncHandler(async (req, res) => {
     data: { video: await Video.findById(video._id).lean() },
   });
 });
+
