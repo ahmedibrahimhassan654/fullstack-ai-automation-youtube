@@ -975,7 +975,7 @@ const applyTechGlossary = (text) => {
   const sortedKeys = Object.keys(TECH_TERMS).sort((a,b)=>b.length-a.length);
   for (const term of sortedKeys) {
     const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(?<![A-Za-z0-9_.-])${escapedTerm}(?![A-Za-z0-9_.-])`, "gi");
+    const regex = new RegExp(`(?<![A-Za-z0-9_-])${escapedTerm}(?![A-Za-z0-9_-])`, "gi");
     result = result.replace(regex, TECH_TERMS[term]);
   }
   return result;
