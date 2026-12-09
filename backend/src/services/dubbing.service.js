@@ -1183,54 +1183,87 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     return out.replace(/\s+/g, ' ').trim();
   };
 
-  // Redistribute timing: borrow spare time from adjacent cues so dense sentences can be spoken clearly.
-  if (noTrim && segments.length > 1) {
-    const naturalWps = (t) => /[\u0600-\u06FF]/.test(String(t||'')) ? 2.0 : 2.5;
-    const need = (seg) => {
-      const words = countWords(String(seg.spokenText || seg.text || ''));
-      return Math.max(0.6, words / naturalWps(String(seg.text || seg.spokenText || '')));
+  // Global retime: redistribute the full timeline so each cue gets enough time to be spoken clearly.
+  if (noTrim && segments.length > 0) {
+    const naturalWps = (t) => /[\u0600-\u06FF]/.test(String(t||'')) ? 1.9 : 2.4;
+    const estimateNeed = (seg) => {
+      const text = String(seg.spokenText || seg.text || '').trim();
+      const words = countWords(text);
+      const latinTerms = (text.match(/[A-Za-z][A-Za-z0-9+_.:-]*/g) || []).length;
+      const punct = (text.match(/[,.!?؟،؛:]/g) || []).length;
+      const base = words / naturalWps(text);
+      const extra = Math.min(1.5, latinTerms * 0.18 + punct * 0.12);
+      return Math.max(0.8, base + extra);
     };
-    // Work on a copy of timings
-    const items = segments.map((seg) => ({ ...seg, start: Number(seg.start)||0, end: Number(seg.end)||0, _need: need(seg) }));
-    // Forward pass: if current needs more and next has surplus, move boundary forward
-    for (let i = 0; i < items.length - 1; i++) {
-      const cur = items[i];
-      const next = items[i + 1];
-      const curDur = Math.max(0.1, cur.end - cur.start);
-      const nextDur = Math.max(0.1, next.end - next.start);
-      const curDef = cur._need - curDur;
-      const nextSur = nextDur - next._need;
-      if (curDef > 0.15 && nextSur > 0.2) {
-        const shift = Math.min(curDef, nextSur - 0.15, nextDur * 0.45);
-        if (shift > 0.1) {
-          cur.end += shift;
-          next.start += shift;
-        }
-      }
-    }
-    // Backward pass: if current needs more and previous has surplus, move boundary backward
-    for (let i = items.length - 1; i > 0; i--) {
-      const cur = items[i];
-      const prev = items[i - 1];
-      const curDur = Math.max(0.1, cur.end - cur.start);
-      const prevDur = Math.max(0.1, prev.end - prev.start);
-      const curDef = cur._need - curDur;
-      const prevSur = prevDur - prev._need;
-      if (curDef > 0.15 && prevSur > 0.2) {
-        const shift = Math.min(curDef, prevSur - 0.15, prevDur * 0.45);
-        if (shift > 0.1) {
-          cur.start -= shift;
-          prev.end -= shift;
-        }
-      }
-    }
-    // Ensure no zero/negative durations and keep order
+    const items = segments.map((seg) => ({
+      ...seg,
+      start: Number(seg.start) || 0,
+      end: Math.max((Number(seg.start) || 0) + 0.2, Number(seg.end) || 0),
+    }));
+    const needs = items.map(estimateNeed);
+    const origStarts = items.map((s) => s.start);
+    const origEnds = items.map((s) => s.end);
+    const totalEnd = Math.max(videoDuration || 0, origEnds[origEnds.length - 1] || 0, (items[items.length - 1].start + needs[needs.length - 1] + 0.5));
+
+    // Start from original start, but allow moving forward into big gaps; never go before original start unless there is silence gap.
+    let cursor = Math.max(0, origStarts[0]);
     for (let i = 0; i < items.length; i++) {
-      if (i > 0 && items[i].start < items[i-1].end) items[i].start = items[i-1].end;
-      if (items[i].end <= items[i].start + 0.2) items[i].end = items[i].start + 0.2;
-      if (i < items.length - 1 && items[i].end > items[i+1].start) items[i+1].start = items[i].end;
+      const needSec = needs[i];
+      const origStart = origStarts[i];
+      const origEnd = origEnds[i];
+      const origDur = Math.max(0.2, origEnd - origStart);
+      const nextOrigStart = i < items.length - 1 ? origStarts[i + 1] : totalEnd;
+      const gapToNext = Math.max(0, nextOrigStart - origEnd);
+      const nextNeed = i < items.length - 1 ? needs[i + 1] : 0;
+      const nextOrigDur = i < items.length - 1 ? Math.max(0.2, origEnds[i + 1] - origStarts[i + 1]) : 0;
+      const nextSurplus = Math.max(0, nextOrigDur - nextNeed);
+
+      // Do not start earlier than original cue start (keeps sync with scene), except tiny safety.
+      const start = Math.max(cursor, origStart);
+      let end = start + Math.max(needSec, Math.min(origDur, needSec));
+
+      // If there is a natural gap after this cue, use it.
+      if (end > origEnd && gapToNext > 0) {
+        end = Math.min(end, origEnd + gapToNext - 0.05);
+      }
+      // If still short, borrow from next cue surplus by pushing boundary (next will start later).
+      if (end < start + needSec && nextSurplus > 0.15) {
+        const borrow = Math.min((start + needSec) - end, nextSurplus * 0.7);
+        end += borrow;
+      }
+      // If there is no next cue, allow extending to totalEnd.
+      if (i === items.length - 1) {
+        end = Math.max(end, start + needSec);
+      }
+      // Never overlap next original content start beyond borrowed amount; but prefer completeness.
+      if (i < items.length - 1) {
+        const maxEnd = Math.max(origEnd, nextOrigStart - 0.05);
+        if (end > maxEnd && needSec <= (maxEnd - start)) end = maxEnd;
+      }
+      items[i].start = +start.toFixed(3);
+      items[i].end = +Math.max(end, start + 0.2).toFixed(3);
+      cursor = items[i].end;
     }
-    segments = items.map(({ _need, ...rest }) => rest);
+
+    // Second pass: pull starts forward into previous gaps if previous ended early.
+    for (let i = 1; i < items.length; i++) {
+      const prev = items[i - 1];
+      const cur = items[i];
+      const gap = cur.start - prev.end;
+      if (gap > 0.15) {
+        const needSec = needs[i];
+        const curDur = cur.end - cur.start;
+        const deficit = needSec - curDur;
+        if (deficit > 0.1) {
+          const pull = Math.min(gap - 0.05, deficit);
+          cur.start = +(cur.start - pull).toFixed(3);
+          cur.end = +(cur.end - pull).toFixed(3);
+        }
+      }
+      if (cur.start < prev.end) cur.start = prev.end;
+      if (cur.end <= cur.start + 0.2) cur.end = +(cur.start + 0.2).toFixed(3);
+    }
+    segments = items;
   }
 
   // Group fragmented cues into natural sentences for clearer, less-robotic dubbing.
