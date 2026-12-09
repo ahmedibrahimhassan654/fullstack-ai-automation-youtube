@@ -1222,7 +1222,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
       : Math.max(cueDur, cueDur + 2.0);
     const words = countWords(text);
     const naturalWps = /[\u0600-\u06FF]/.test(text) ? 2.1 : 2.6;
-    const maxRate = noTrim ? 1.2 : 1.4;
+    const maxRate = noTrim ? 1.08 : 1.4;
     const neededRate = words > 0 ? Math.min(maxRate, Math.max(1.0, (words / Math.max(0.4, cueDur)) / naturalWps)) : 1.0;
 
     const raw = path.join(TEMP_DIR, `dub-mp3-${fileId}-${language}-${i}-${Date.now()}.mp3`);
@@ -1253,7 +1253,7 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     let finalDur = dur;
     const safeMax = Math.max(0.5, maxAllowed);
     if (dur > safeMax) {
-      const maxTempo = noTrim ? 1.2 : 1.5;
+      const maxTempo = noTrim ? 1.08 : 1.5;
       const tempo = Math.min(maxTempo, Math.max(1.0, dur / safeMax));
       if (tempo > 1.02) {
         const fitted = path.join(TEMP_DIR, `dub-mp3-fit-${fileId}-${language}-${i}-${Date.now()}.wav`);
