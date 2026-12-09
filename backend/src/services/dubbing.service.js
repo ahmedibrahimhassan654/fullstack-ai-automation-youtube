@@ -1181,6 +1181,56 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
     return out.replace(/\s+/g, ' ').trim();
   };
 
+  // Redistribute timing: borrow spare time from adjacent cues so dense sentences can be spoken clearly.
+  if (noTrim && segments.length > 1) {
+    const naturalWps = (t) => /[\u0600-\u06FF]/.test(String(t||'')) ? 2.0 : 2.5;
+    const need = (seg) => {
+      const words = countWords(String(seg.spokenText || seg.text || ''));
+      return Math.max(0.6, words / naturalWps(String(seg.text || seg.spokenText || '')));
+    };
+    // Work on a copy of timings
+    const items = segments.map((seg) => ({ ...seg, start: Number(seg.start)||0, end: Number(seg.end)||0, _need: need(seg) }));
+    // Forward pass: if current needs more and next has surplus, move boundary forward
+    for (let i = 0; i < items.length - 1; i++) {
+      const cur = items[i];
+      const next = items[i + 1];
+      const curDur = Math.max(0.1, cur.end - cur.start);
+      const nextDur = Math.max(0.1, next.end - next.start);
+      const curDef = cur._need - curDur;
+      const nextSur = nextDur - next._need;
+      if (curDef > 0.15 && nextSur > 0.2) {
+        const shift = Math.min(curDef, nextSur - 0.15, nextDur * 0.45);
+        if (shift > 0.1) {
+          cur.end += shift;
+          next.start += shift;
+        }
+      }
+    }
+    // Backward pass: if current needs more and previous has surplus, move boundary backward
+    for (let i = items.length - 1; i > 0; i--) {
+      const cur = items[i];
+      const prev = items[i - 1];
+      const curDur = Math.max(0.1, cur.end - cur.start);
+      const prevDur = Math.max(0.1, prev.end - prev.start);
+      const curDef = cur._need - curDur;
+      const prevSur = prevDur - prev._need;
+      if (curDef > 0.15 && prevSur > 0.2) {
+        const shift = Math.min(curDef, prevSur - 0.15, prevDur * 0.45);
+        if (shift > 0.1) {
+          cur.start -= shift;
+          prev.end -= shift;
+        }
+      }
+    }
+    // Ensure no zero/negative durations and keep order
+    for (let i = 0; i < items.length; i++) {
+      if (i > 0 && items[i].start < items[i-1].end) items[i].start = items[i-1].end;
+      if (items[i].end <= items[i].start + 0.2) items[i].end = items[i].start + 0.2;
+      if (i < items.length - 1 && items[i].end > items[i+1].start) items[i+1].start = items[i].end;
+    }
+    segments = items.map(({ _need, ...rest }) => rest);
+  }
+
   // Group fragmented cues into natural sentences for clearer, less-robotic dubbing.
   const groups = [];
   for (let i = 0; i < segments.length; i += 1) {
