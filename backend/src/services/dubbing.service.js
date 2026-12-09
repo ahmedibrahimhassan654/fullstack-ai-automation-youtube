@@ -5,6 +5,7 @@ import { spawn } from 'child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import { env } from '../config/env.js';
 import { repairDubTranslationSegmentsWithAI } from './aiMetadata.service.js';
+import { parseSubtitle } from './subtitle.service.js';
 import { resolveSourcePath, storeFile, isLocalStorage } from './storage.service.js';
 import { repairTranslationSegments } from './technicalTerms.service.js';
 import { synthesizeSpeech, VOICES } from './tts.service.js';
@@ -1029,6 +1030,7 @@ const repairDubSegmentsFromReference = (segments = [], referenceSegments = []) =
       || ref.find((r) => Math.abs((Number(r.start) || 0) - start) < 1.0)
       || null;
   };
+  const techPronounce = { MAC:'ماك', WEP:'ويب', WPA:'دبليو بي إيه', WPA2:'دبليو بي إيه 2', WPA3:'دبليو بي إيه 3', IP:'آي بي', DNS:'دي إن إس', DHCP:'دي إتش سي بي', SSH:'إس إس إتش', HTTP:'إتش تي تي بي', HTTPS:'إتش تي تي بي إس', URL:'يو آر إل', VPN:'في بي إن', LAN:'لان', WAN:'واي إيه إن', SSID:'إس إس آي دي', ARP:'إيه آر بي', TCP:'تي سي بي', UDP:'يو دي بي' };
   return (Array.isArray(segments) ? segments : []).map((seg) => {
     let text = String(seg?.text || '').trim();
     let spokenText = String(seg?.spokenText || seg?.text || '').trim();
@@ -1038,24 +1040,27 @@ const repairDubSegmentsFromReference = (segments = [], referenceSegments = []) =
       const has = (t, rx) => rx.test(String(t || ''));
       if (has(refText, /\bWEP\b/i)) {
         text = text.replace(/\bW\s*\.$/, 'WEP.').replace(/\bW\s*$/,'WEP').replace(/\bويب\b/g, 'WEP');
-        spokenText = spokenText.replace(/\bW\s*\.$/, 'ويب.').replace(/\bW\s*$/,'ويب').replace(/\bWEP\b/gi, 'ويب');
+        spokenText = spokenText.replace(/\bW\s*\.$/, 'ويب.').replace(/\bW\s*$/,'ويب');
       }
       if (has(refText, /\bWPA2\b/i) && !has(text, /\bWPA2\b/i)) {
         text = text.replace(/WPA\s*أو\s*WPA(?!\d)/g, 'WPA أو WPA2').replace(/\bWPA\b(?!\s*أو\s*WPA2)(?!2)/, 'WPA2');
-        spokenText = spokenText.replace(/WPA\s*أو\s*WPA(?!\d)/gi, 'دبليو بي إيه أو دبليو بي إيه 2').replace(/دبليو بي إيه\s*أو\s*دبليو بي إيه(?!\s*2)/g, 'دبليو بي إيه أو دبليو بي إيه 2');
       }
       if (has(refText, /\bWPA3\b/i) && !has(text, /\bWPA3\b/i)) {
         text = text.replace(/\bWPA\b/g, 'WPA3');
-        spokenText = spokenText.replace(/دبليو بي إيه/g, 'دبليو بي إيه 3');
       }
-      if (has(refText, /\bMAC\b/i) && !has(text, /\bMAC\b/i) && /عنوان\s+ماك|عنوان\s+MAC/i.test(text + ' ' + spokenText)) {
-        text = text.replace(/عنوان\s+ماك/gi, 'عنوان MAC');
-      }
-      // restore common acronyms if English clearly has them but Arabic lost them
-      for (const token of ['MAC','DNS','IP','SSH','HTTP','HTTPS','URL','VPN']) {
+      // Ensure technical acronyms present in English are pronounceable in spoken text.
+      for (const token of Object.keys(techPronounce)) {
         const rx = new RegExp(`\\b${token}\\b`, 'i');
-        if (rx.test(refText) && !rx.test(text)) {
-          // don't inject blindly into unrelated sentence; only if Arabic has a known placeholder or generic word
+        if (rx.test(refText)) {
+          if (!rx.test(text) && new RegExp(techPronounce[token]).test(spokenText) === false) {
+            // keep original text unchanged except known broken cases above; only enrich spokenText
+          }
+          if (rx.test(text) && !new RegExp(techPronounce[token]).test(spokenText)) {
+            spokenText = spokenText.replace(new RegExp(`\\b${token}\\b`, 'gi'), techPronounce[token]);
+          }
+          if (!rx.test(text) && rx.test(refText) && /(^|\s)(W|WEB|WPA)\s*$/i.test(text) === false) {
+            // no-op: avoid injecting unrelated tokens
+          }
         }
       }
       // punctuation: if English ends a sentence and Arabic doesn't, add period/question mark
@@ -1064,6 +1069,13 @@ const repairDubSegmentsFromReference = (segments = [], referenceSegments = []) =
         const arPunc = endPunc === '?' ? '؟' : '.';
         text += arPunc;
         spokenText += arPunc;
+      }
+    }
+    // always normalize spokenText acronyms present in text
+    for (const token of Object.keys(techPronounce)) {
+      const rx = new RegExp(`\\b${token}\\b`, 'gi');
+      if (rx.test(text) && !new RegExp(techPronounce[token]).test(spokenText)) {
+        spokenText = spokenText.replace(rx, techPronounce[token]);
       }
     }
     return { ...seg, text, spokenText };
@@ -1086,7 +1098,29 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
   ).filter((s) => s.text || s.spokenText);
 
   // Auto-repair technical terms/punctuation using original English reference when available.
-  const referenceSegments = Array.isArray(video?.transcriptSegments) ? video.transcriptSegments : [];
+  let referenceSegments = Array.isArray(video?.transcriptSegments) ? video.transcriptSegments : [];
+  try {
+    const refFile = video?.transcriptReferenceFile || {};
+    const refUrl = String(refFile.url || '').trim();
+    const refStoragePath = String(refFile.storagePath || '').trim();
+    let refText = '';
+    if (refStoragePath && fs.existsSync(refStoragePath)) {
+      refText = fs.readFileSync(refStoragePath, 'utf8');
+    } else if (refUrl && refUrl.startsWith('/uploads/')) {
+      const localPath = path.join(process.cwd(), refUrl.replace(/^\/+/, ''));
+      if (fs.existsSync(localPath)) refText = fs.readFileSync(localPath, 'utf8');
+    } else if (refUrl && /^https?:\/\//i.test(refUrl)) {
+      const r = await fetch(refUrl);
+      if (r.ok) refText = await r.text();
+    }
+    if (refText) {
+      const parsedRef = parseSubtitle(refText, refUrl || refStoragePath || 'reference.srt');
+      const parsedRefSegs = (parsedRef?.segments || []).map((seg) => ({ start: Number(seg.start)||0, end: Number(seg.end)||0, text: String(seg.text||'').trim() })).filter((seg) => seg.text);
+      if (parsedRefSegs.length) referenceSegments = parsedRefSegs;
+    }
+  } catch (e) {
+    console.warn('[dub-mp3] Failed to load reference SRT, using transcriptSegments:', e?.message || e);
+  }
   if (!directSrt && aiRepair) {
     try {
       if (onProgress) await onProgress(38);
@@ -1103,7 +1137,8 @@ export const generateDubbedMp3Track = async ({ video, language, voice = null, no
       console.warn('[dub-mp3] AI repair failed, continuing with deterministic repair:', e?.message || e);
     }
   }
-  if (!directSrt && referenceSegments.length) {
+  // Always align technical terms/punctuation with English reference SRT when available.
+  if (referenceSegments.length) {
     segments = normalizeSegmentTiming(repairDubSegmentsFromReference(segments, referenceSegments), videoDuration);
   }
 
